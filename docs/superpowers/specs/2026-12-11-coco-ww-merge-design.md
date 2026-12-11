@@ -236,8 +236,8 @@ H:\ok-ww\coco-merge\
 初始的 `versions\v3.8.26\` 由实现者**手工移植**生成（`meta.json` 标注 `manual`）。此后的版本才由 7.7 的自动合并生成。
 
 **字节级要求**：
-- `base` 是本地 `working` 里文件的**原始字节**副本，不是 git 检出的版本。本地这 6 个文件全部是 CRLF 换行。实现时先确认它们和上游 tag v3.8.26 的内容一致（忽略换行符差异）。
-- `merged` 必须和 `base` 保持同样的换行（CRLF）和编码（UTF-8，有没有 BOM 跟着 base 走）。否则 `git merge-file` 会把每一行都当成冲突。
+- `base` 是本地 `working` 里文件的**原始字节**副本，不是 git 检出的版本。实测本地 5 个目标文件是 LF、`config.py` 是 CRLF（git 检出的上游源码换行取决于 `core.autocrlf`，不能拿来当 base）。实现时先确认它们和上游 tag v3.8.26 的内容一致（忽略换行符差异）。
+- `merged` 必须和 `base` 保持同样的换行（跟 base 走，不得混用）和编码（UTF-8，有没有 BOM 跟着 base 走）。否则 `git merge-file` 会把每一行都当成冲突。
 - 仓库里给 `versions/**`、`overlay/**`、`data/**` 配上 `.gitattributes` 的 `-text`，保证 git 不改字节。`__pycache__/` 进 `.gitignore`。
 
 以 3.8.26 的文件为底，**只移植下面列出的部分**（来源：coco `25c80da` 的同名文件；对照 `ref` 里 v3.8.0 → coco 的 diff 定位）。其余行为保持 3.8.26 原样。

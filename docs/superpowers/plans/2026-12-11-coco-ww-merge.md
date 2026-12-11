@@ -17,7 +17,7 @@
 - 本地安装：`WORKING=/h/ok-ww/data/apps/ok-ww/working`，`APP_DIR=/h/ok-ww/data/apps/ok-ww`，清单 `APP_DIR/pyappify-package.json`。
 - **禁止修改**清单里列出的任何文件（`working\` 和 `python\` 下已有的文件）。只有 Task 12 的真实安装步骤可以往 `working\configs\custom_teams\`、`working\assets\char_heads\`、`python\Lib\site-packages\coco_merge_boot.py`、`python\Lib\site-packages\coco_merge.pth` 写**新**文件。其他任务的测试不得在 `H:\ok-ww\data` 下写任何东西。
 - 参考源码（Task 1 拉取到 `ref\`，不进 git）：coco-ww `https://github.com/wk321425/coco-ww` 提交 `25c80da`；上游 `https://github.com/ok-oldking/ok-wuthering-waves` tag `v3.8.0`、`v3.8.26`。
-- `versions\**\base` 和 `versions\**\merged` 里的文件：CRLF 换行，UTF-8，BOM 跟 base 一致。`.gitattributes` 对 `versions/** overlay/** data/**` 设 `-text`。
+- `versions\**\base` 和 `versions\**\merged` 里的文件：换行和 BOM 跟 base 一致，不得混用（实测 3.8.26 的 5 个目标文件是 LF、无 BOM；`config.py` 是 CRLF）。UTF-8。`ref\` 里的克隆用 `core.autocrlf=false` 检出，保证和仓库里的字节一致；从 coco 搬代码进 merged 时不能带进 `\r`。`.gitattributes` 对 `versions/** overlay/** data/**` 设 `-text`。
 - 环境变量（全部由 `runtime/coco_merge/paths.py` 读取）：`COCO_MERGE_ROOT`、`COCO_MERGE_WORKING`、`COCO_MERGE_APP_DIR`、`COCO_MERGE_FORCE_VERSION`、`COCO_MERGE_GIT`（值 `__none__` 表示当作没有 git）、`COCO_MERGE_VALIDATION_TESTS`（逗号分隔的测试模块名；空字符串表示不跑）、`COCO_MERGE_SITE_PACKAGES`。
 - 5 个目标模块 → 相对路径（`paths.TARGETS`，顺序固定）：`src.char.CharFactory`→`src/char/CharFactory.py`，`src.char.BaseChar`→`src/char/BaseChar.py`，`src.task.BaseCombatTask`→`src/task/BaseCombatTask.py`，`src.combat.CombatCheck`→`src/combat/CombatCheck.py`，`src.task.AutoCombatTask`→`src/task/AutoCombatTask.py`。
 - config 登记项：`TAB_ENTRY = ["src.gui.SafeCharacterCodeTab", "SafeCharacterCodeTab"]`，`FSTART_ENTRY = ["src.combat.FKeyStart", "FStartCombatTask"]`。
@@ -131,10 +131,10 @@ docs/verification/ 回归结果、用户实机检查清单
   - `acknowledge() -> None`：`state["acknowledged"] = True`。
   - `is_ok_ww_process() -> bool`：设了 `COCO_MERGE_FORCE_VERSION`，或者 `sys.argv[0]`（相对路径按 cwd 解析，`os.path.normcase`）等于 `working()/main.py` 或 `working()/main_debug.py`。结果按 `sys.argv[0]` 的值缓存，argv 变了重新算。
   - `log(msg: str) -> None`：追加到 `logs/hook.log`，自身吞掉所有异常。
-- Produces（`tests/unit/support.py`）：`make_sandbox(tmp: Path, conflicting: bool = False) -> Sandbox`，`Sandbox` 字段 `root, working, app_dir, version`（`"v1"`）。沙盒内容：
+- Produces（`tests/unit/support.py`）：`make_sandbox(tmp: Path, conflicting: bool = False, eol: str = "\n") -> Sandbox`，`Sandbox` 字段 `root, working, app_dir, version`（`"v1"`）。沙盒内容：
   - `working/config.py`：`config = {"custom_tabs": [], "trigger_tasks": []}`。
   - `working/src/__init__.py`、`working/src/gui/__init__.py`；`src/char`、`src/task`、`src/combat` **没有** `__init__.py`（命名空间包，和本地 3.8.26 一致）。
-  - 5 个目标文件：每个都是多行 CRLF 文本，含一行 `MARK = "upstream"`，并定义 spec §7.7 第 7 步列出的全部标记名（函数或类属性），保证 Task 4 的校验能通过。
+  - 5 个目标文件：每个都是多行文本（换行由参数 `eol` 决定，默认 `"\n"`，和本地一致），含一行 `MARK = "upstream"`，并定义 spec §7.7 第 7 步列出的全部标记名（函数或类属性），保证 Task 4 的校验能通过。
   - `root/versions/v1/base/*`（同 working）和 `merged/*`（`MARK = "merged"`），以及 `meta.json`。
   - `root/overlay/src/char/Extra.py`、`root/overlay/src/gui/Extra2.py`（`MARK = "overlay"`），`root/overlay/src/newpkg/__init__.py` 和 `newpkg/mod.py`（`MARK = "overlay"`）。
   - `app_dir/pyappify-package.json`（`{"version": "v1"}`）；`state.json`（`active_version=v1`，`working`、`app_dir` 指向沙盒）。
@@ -196,9 +196,9 @@ docs/verification/ 回归结果、用户实机检查清单
   - `test_same_version_different_base_supersedes`：版本号仍是 `v1`，上游改了一行（能干净合并）→ 新的 `versions/v1` 含这一行；存在 `versions/v1.superseded-*`。
   - `test_stale_lock_is_broken`：`logs/merge.lock` 修改时间设为 11 分钟前 → 合并正常完成。
   - `test_fresh_lock_pauses_without_waiting`：锁刚创建 → `reason == "locked"`，探针 10 秒内结束。
-  - `test_merged_output_keeps_crlf`：合并后的文件里每个 `\n` 前都是 `\r`。
+  - `test_merged_output_keeps_base_eol`：分别用 `eol="\n"` 和 `eol="\r\n"` 的沙盒做一次干净合并 → 合并结果的换行和 base 相同，且没有混用。
 - [ ] **Step 2: 运行确认失败**：`"$PY" -X utf8 -m unittest tests.unit.test_merge -v`
-- [ ] **Step 3: 实现 `merge.py`、`validate.py`、`tools/remerge.py`，把 `try_auto_merge` 接上。** `git merge-file -p <旧 merged> <旧 base> <当前上游>`，全部用临时文件和二进制读写，保持 CRLF。
+- [ ] **Step 3: 实现 `merge.py`、`validate.py`、`tools/remerge.py`，把 `try_auto_merge` 接上。** `git merge-file -p <旧 merged> <旧 base> <当前上游>`，全部用临时文件和二进制读写，保持 base 原有的换行。
 - [ ] **Step 4: 运行 `tests.unit` 全部**（含 Task 3 的测试，`test_paused_when_any_target_differs_all_or_nothing` 仍应是冲突导致暂停）：`"$PY" -X utf8 -m unittest discover -s tests/unit -t . -v`，全部通过。
 - [ ] **Step 5: 提交** `feat(runtime): auto three-way merge with validation and remerge tool`
 
@@ -249,7 +249,7 @@ docs/verification/ 回归结果、用户实机检查清单
   - `test_load_chars_calls_apply`：把 `src.task.BaseCombatTask.apply_team_char_classes` 换成记录调用的替身，用桩件跑 `load_chars` → 调用一次，参数是 `task.chars`。
   - `test_find_registered_char_default_threshold`：`inspect.signature(_find_registered_char).parameters["threshold"].default == 0.6`。
 - [ ] **Step 2: 运行确认失败**：`"$PY" -X utf8 tools/run_feature_tests.py tests.feature.test_team_loading`
-- [ ] **Step 3: 在 merged 的两个文件里移植**（只做 spec §7.9 里 CharFactory 的「导入」「`_find_registered_char`」「`apply_team_char_classes`」三项，以及 BaseCombatTask 的 `load_chars` 调用；`0.85` 阈值留给 Task 8）。保持 CRLF。
+- [ ] **Step 3: 在 merged 的两个文件里移植**（只做 spec §7.9 里 CharFactory 的「导入」「`_find_registered_char`」「`apply_team_char_classes`」三项，以及 BaseCombatTask 的 `load_chars` 调用；`0.85` 阈值留给 Task 8）。保持 base 原有的换行（LF），不得带进 `\r`。
 - [ ] **Step 4: 运行** `tools/run_feature_tests.py` 和 `tests/unit`，全部通过。
 - [ ] **Step 5: 提交** `feat(merged): load team code after team detection`
 
