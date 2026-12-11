@@ -225,6 +225,9 @@ def current_decision() -> Decision:
 
     非 ok-ww 进程（更新器等）直接返回不写 state 的暂停决策：这些进程里
     finder 本来就不生效，绝不能因为读了 status 就去判定、写 state.json。
+
+    decide() 整体包在 _DecisionGuard 里：判定期间同一线程再触发 src.* /
+    config 的导入时，find_spec 会看到标记直接返回 None，不会重入 decide()。
     """
     global _decision
     if _decision is not None:
@@ -232,7 +235,8 @@ def current_decision() -> Decision:
     with _decision_lock:
         if _decision is None:
             if is_ok_ww_process():
-                _decision = decide()
+                with _DecisionGuard():
+                    _decision = decide()
             else:
                 _decision = _NOT_OK_WW
         return _decision

@@ -231,6 +231,30 @@ class HookUnitTest(SandboxCase):
         self.assertEqual(d.version_dir, Path("x"))
         self.assertEqual(d.reason, "reason")
 
+    def test_decide_reentry_is_blocked(self):
+        # decide 整体在 _DecisionGuard 里：替身 decide 内部再触发 find_spec
+        # 必须直接返回 None，且 decide 只被调用一次（不会递归）。
+        hook = import_hook()
+        hook._reset_caches()
+        calls = []
+
+        def fake_decide():
+            calls.append(1)
+            spec = hook.CocoFinder().find_spec("src.char.Extra", None)
+            self.assertIsNone(spec)
+            spec2 = hook.CocoFinder().find_spec("config", None)
+            self.assertIsNone(spec2)
+            return hook.Decision("active", self.sb.root / "versions" / "v1", "fake")
+
+        with mock.patch.object(hook, "decide", fake_decide):
+            with mock.patch.object(
+                hook.paths, "force_version_dir", lambda: self.sb.root / "versions" / "v1"
+            ):
+                d = hook.current_decision()
+        self.assertEqual(d.mode, "active")
+        self.assertEqual(len(calls), 1)
+        hook._reset_caches()
+
     def test_acknowledge_writes_flag(self):
         hook = import_hook()
         state_path = self.sb.root / "state.json"
