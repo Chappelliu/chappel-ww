@@ -155,6 +155,12 @@ class ImportScannerTest(unittest.TestCase):
         self.assertIn(("src.log_feed", False), self.scan(source))
 
 
+def _active_overlay() -> Path:
+    """运行时实际加载 overlay 的根目录（feature 测试会把它拷到临时 COCO_MERGE_ROOT）。"""
+    loader = importlib.import_module("src.char.CustomCharLoader")
+    return Path(loader.__file__).resolve().parents[2]
+
+
 class OverlayClosureTest(unittest.TestCase):
     def test_no_excluded_imports(self):
         offenders = []
@@ -170,7 +176,7 @@ class OverlayClosureTest(unittest.TestCase):
             with self.subTest(module=name):
                 importlib.import_module(name)
         macro = importlib.import_module("src.combat.MacroKit")
-        self.assertTrue(Path(macro.__file__).resolve().is_relative_to(OVERLAY.resolve()))
+        self.assertTrue(Path(macro.__file__).resolve().is_relative_to(_active_overlay().resolve()))
 
     def test_no_init_shadowing(self):
         inits = sorted(p.relative_to(OVERLAY).as_posix() for p in (OVERLAY / "src").rglob("__init__.py"))
@@ -196,7 +202,7 @@ class OverlayClosureTest(unittest.TestCase):
         loader = importlib.import_module("src.char.CustomCharLoader")
         path = loader.SHARED_TEAM_MODULES["src.combat.MacroKit"]
         self.assertTrue(path.is_file())
-        self.assertTrue(path.resolve().is_relative_to(OVERLAY.resolve()))
+        self.assertTrue(path.resolve().is_relative_to(_active_overlay().resolve()))
 
     def test_team_manifests_are_readable(self):
         for team in sorted((DATA / "custom_teams").iterdir()):
