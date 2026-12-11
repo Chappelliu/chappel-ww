@@ -11,6 +11,7 @@ from ok import find_color_rectangles, get_mask_in_color_range, is_pure_black
 from src import text_white_color
 from src.Labels import Labels
 from src.char.Roccia import Roccia
+from src.combat.FKeyStart import GRACE_LOG_INTERVAL, GRACE_TARGET_INTERVAL
 from src.task.BaseWWTask import BaseWWTask
 
 logger = Logger.get_logger(__name__)
@@ -57,6 +58,8 @@ class CombatCheck(BaseWWTask):
         self.has_lavitator = False
         self.target_enemy_error_notified = False
         self._cloud_health_lost_at = 0
+        self._f_grace_since = -1.0
+        self._f_grace_log = 0.0
         self.cds = {
         }
         self.esc_count = 0
@@ -94,6 +97,7 @@ class CombatCheck(BaseWWTask):
         self.boss_health = None
         self.boss_health_box = None
         self._cloud_health_lost_at = 0
+        self._f_grace_since = -1.0
         self.last_in_realm_not_combat = 0
         self.has_lavitator = False
         self.can_break = False
@@ -158,7 +162,41 @@ class CombatCheck(BaseWWTask):
     def is_boss(self):
         return self.find_one('boss_break_shield') or self.find_one('boss_break_lock')
 
+    def should_start_combat_by_key(self):
+        """按过物理 F 且等够了时间就直接进战斗。只有自动战斗任务用, 见 AutoCombatTask。"""
+        return False
+
+    def start_combat_by_key(self):
+        return False
+
+    def f_grace_limit_seconds(self):
+        """保护期最多撑多久, 0 = 一直撑到锁到目标。"""
+        return 0.0
+
+    def f_grace_hold(self):
+        """按 F 开打后怪还没出来: 只补点一下中键就放行, 不卡那 3 秒找怪, 也不判脱战, 宏照常出招。
+
+        撑过上限就退出保护期, 回到原规则(找 3 秒怪, 找不到算脱战)。
+        """
+        since = self._f_grace_since
+        if not self._in_combat or since <= 0:
+            return False
+        held = time.time() - since
+        limit = self.f_grace_limit_seconds()
+        if limit > 0 and held >= limit:
+            self._f_grace_since = -1.0
+            self.log_info(f'F 开始战斗: {limit:.0f} 秒还没锁到目标, 按原规则找怪')
+            return False
+        self.middle_click(interval=GRACE_TARGET_INTERVAL)
+        now = time.time()
+        if now - self._f_grace_log >= GRACE_LOG_INTERVAL:
+            self._f_grace_log = now
+            self.log_info(f'F 开始战斗: 还没锁到目标, 不判脱战({held:.0f}s)')
+        return True
+
     def do_check_in_combat(self, target):
+        if not self._in_combat and self.should_start_combat_by_key():
+            return self.start_combat_by_key()
         if self.in_liberation:
             return True
         if self._in_combat:
@@ -361,14 +399,21 @@ class CombatCheck(BaseWWTask):
     def target_visible(self):
         """PC 看锁定图标; 云游戏锁定图标或敌人血条(如 boss 入场后出现)任一可见即可。"""
         if self.is_browser():
-            return self.has_target() or self.check_health_bar()
-        return self.has_target()
+            visible = self.has_target() or self.check_health_bar()
+        else:
+            visible = self.has_target()
+        if visible:
+            # 锁到目标, 按 F 开战的保护期到此结束(PC 和云游戏两条分支都算)
+            self._f_grace_since = -1.0
+        return visible
 
     def target_enemy(self, wait=True, time_out=None, check_health=False):
         if not wait:
             self.middle_click()
             return
         if self.target_visible():
+            return True
+        if self.f_grace_hold():
             return True
         timeout = self.target_enemy_time_out if time_out is None else time_out
         logger.info(f'target lost try retarget {timeout}')

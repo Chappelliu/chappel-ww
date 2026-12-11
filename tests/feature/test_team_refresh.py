@@ -4,8 +4,6 @@
 改动：
 - 不依赖 coco 的 timer_precision（本仓库不移植），去掉对
   src.task.AutoCombatTask.timer_precision.report_async 的 mock。
-- 去掉 F 开战相关的桩属性（_f_consumed / _f_pressed_at 等）：那是 Task 9 的内容，
-  这里只保留与换队检测直接相关的断言。
 """
 
 import unittest
@@ -172,6 +170,9 @@ class TeamChangeDetectionTest(unittest.TestCase):
         task = object.__new__(_TestAutoCombatTask)
         task.__dict__.update(
             config={
+                AutoCombatTask.F_START_KEY: True,
+                AutoCombatTask.F_DELAY_KEY: 0.0,
+                AutoCombatTask.F_GRACE_KEY: 10.0,
                 'Auto Target': False,
                 'Use Liberation': True,
                 'Switch to Healer before and after Combat': False,
@@ -184,6 +185,9 @@ class TeamChangeDetectionTest(unittest.TestCase):
             _abyss_combat_active=False,
             _abyss_timer_checked_at=0.0,
             _abyss_timer_value=None,
+            _f_consumed=100.0,
+            _f_grace_since=-1.0,
+            _f_grace_log=0.0,
             _reset_combat_on_run=False,
             _end_seen_since=0.0,
             _team_check_at=0.0,
@@ -287,6 +291,10 @@ class TeamChangeDetectionTest(unittest.TestCase):
             _DummyMatch(screen_state['boxes'][box], 0.92) if box in screen_state['boxes'] else None
         )
 
+        # 模拟下半刚开始玩家已经按了 F, 验证不会被错误的 drop_pending_f_press 吞掉
+        task._f_consumed = 50.0
+        task._f_pressed_at = 200.0
+
         with mock.patch('src.task.BaseWWTask.BaseWWTask.next_frame', lambda self: True), \
                 mock.patch('src.task.BaseWWTask.BaseWWTask.send_key_up', lambda self, *a, **k: None), \
                 mock.patch('src.task.BaseWWTask.BaseWWTask.mouse_up', lambda self, *a, **k: None):
@@ -299,6 +307,7 @@ class TeamChangeDetectionTest(unittest.TestCase):
         self.assertFalse(task.skip_combat_check)
         self.assertEqual(task.out_of_combat_reason, 'team changed')
         self.assertEqual(task.chars, [None, None, None])
+        self.assertLess(task._f_consumed, 200.0)
 
     def test_single_slot_swap_requires_two_confirmations(self):
         task = self._make_auto_task()
@@ -347,6 +356,8 @@ class TeamChangeDetectionTest(unittest.TestCase):
         task = self._make_auto_task()
         task.detect_team_changed = lambda force=False: False
         task.get_current_char = lambda *a, **kw: None
+        task._f_consumed = 50.0
+        task._f_pressed_at = 200.0
 
         ran = task.run_auto_combat()
 
@@ -354,6 +365,7 @@ class TeamChangeDetectionTest(unittest.TestCase):
         self.assertFalse(task._in_combat)
         self.assertEqual(task.out_of_combat_reason, 'current char none')
         self.assertEqual(task.chars, [None, None, None])
+        self.assertLess(task._f_consumed, 200.0)
 
 
 class TeamChangeContractTest(unittest.TestCase):
