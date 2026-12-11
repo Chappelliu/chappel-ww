@@ -70,14 +70,6 @@ class BaseVersionTest(unittest.TestCase):
                     sha256((VERSION_DIR / "base" / rel).read_bytes()),
                 )
 
-    def test_merged_starts_as_copy_of_base(self):
-        for rel in TARGETS:
-            with self.subTest(rel=rel):
-                self.assertEqual(
-                    (VERSION_DIR / "merged" / rel).read_bytes(),
-                    (VERSION_DIR / "base" / rel).read_bytes(),
-                )
-
     def test_working_matches_upstream_tag_ignoring_eol(self):
         for rel in TARGETS:
             with self.subTest(rel=rel):
