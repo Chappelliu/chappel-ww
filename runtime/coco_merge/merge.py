@@ -209,6 +209,7 @@ def run_validation(candidate_dir: Path, working: Path, timeout: int = 180) -> tu
         [str(paths.RUNTIME_DIR), str(paths.root())]
     )
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["COCO_MERGE_FORCE_VERSION"] = str(candidate_dir)
     env["COCO_MERGE_WORKING"] = str(working)
     env["COCO_MERGE_ROOT"] = str(paths.root())

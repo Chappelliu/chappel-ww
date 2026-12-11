@@ -165,6 +165,12 @@ class LegacyTest(unittest.TestCase):
         self.assertEqual(guess_rover_form(['Hsin', 'Rover', 'Suisui']), 'electro')
         self.assertIsNone(guess_rover_form(TEAM))
 
+    def test_self_named(self):
+        from src.gui.CharacterCodeTab import self_named
+        self.assertEqual(self_named('Danjin, Rover, Shorekeeper', TEAM), '')
+        self.assertEqual(self_named('Danjin_Rover_Shorekeeper', TEAM), '')
+        self.assertEqual(self_named('丹瑾暗主守岸人', TEAM), '丹瑾暗主守岸人')
+
 
 class DraftsTest(unittest.TestCase):
     def test_bump_version(self):
@@ -242,6 +248,52 @@ class CatalogTest(unittest.TestCase):
         entry = self.entry({'scenes': []}, description='样本：61丹瑾\n位置：一号位丹瑾\n矩阵')
         self.assertEqual(entry.modes, frozenset({'matrix'}))
         self.assertEqual(entry.positions[:1], ('Danjin',))
+
+
+class ExportDialogTest(unittest.TestCase):
+    """Task 5 暂缓、Task 10 补回：导出窗口测试（需要 CharacterCodeTab）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication, QWidget
+        from ok.ui.qt.kit.theme import theme
+        cls.app = QApplication.instance() or QApplication([])
+        cls.window = QWidget()
+        cls.window.resize(1200, 900)
+        theme.install(cls.window)
+
+    def dialog(self, details):
+        from src.gui.CharacterCodeTab import ExportTeamDialog
+        return ExportTeamDialog(TEAM, {'name': 'n', 'author': 'a', 'version': '1.0.1', 'details': details}, self.window)
+
+    def test_prefill_round_trips(self):
+        expected = clean_details(raw_details(), TEAM)
+        dialog = self.dialog(raw_details())
+        self.assertEqual(dialog._checked_details(), expected)
+        values = dialog.values()
+        self.assertEqual(values['details'], expected)
+        self.assertEqual(values['version'], '1.0.1')
+
+    def test_slot_swap_and_scene_rules(self):
+        dialog = self.dialog(raw_details())
+        dialog.cards[2].slot_combo.setCurrentIndex(0)  # 守岸人改 1 号位: 和丹瑾对调
+        self.assertEqual([card.class_name for card in dialog.cards], ['ShoreKeeper', 'Rover', 'Danjin'])
+        self.assertEqual([card.slot_combo.currentIndex() for card in dialog.cards], [0, 1, 2])
+        dialog.scene_buttons['general'].setChecked(True)
+        self.assertFalse(dialog.scene_buttons['matrix'].isChecked())
+        dialog.scene_buttons['wastes'].setChecked(True)
+        self.assertFalse(dialog.scene_buttons['general'].isChecked())
+        self.assertEqual(dialog._checked_details()['scenes'], ['wastes'])
+
+    def test_four_star_has_no_signature(self):
+        dialog = self.dialog(raw_details())
+        danjin = next(card for card in dialog.cards if card.class_name == 'Danjin')
+        weapons = [danjin.weapon_combo.itemData(index) for index in range(danjin.weapon_combo.count())]
+        self.assertNotIn('signature', weapons)
+
+    def test_empty_prefill_is_not_accepted(self):
+        dialog = self.dialog({'members': [{'char': name} for name in TEAM]})
+        self.assertIsNone(dialog._checked_details())
 
 
 if __name__ == '__main__':

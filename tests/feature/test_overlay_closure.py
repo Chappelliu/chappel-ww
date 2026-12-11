@@ -50,6 +50,10 @@ NON_GUI_OVERLAY_MODULES = [
     "src.endgame.characters",
     "src.endgame.axis_catalog",
     "src.gui.team_details_i18n",
+    "src.gui.coco_tr",
+    "src.gui.team_heads",
+    "src.gui.CharacterCodeTab",
+    "src.gui.SafeCharacterCodeTab",
 ]
 
 LOCALES = ["es_ES", "ja_JP", "ko_KR", "zh_CN", "zh_TW"]
