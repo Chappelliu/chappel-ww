@@ -167,10 +167,13 @@ class PathsTest(TempRootCase):
         os.environ["COCO_MERGE_SITE_PACKAGES"] = str(sp)
         self.assertEqual(paths.site_packages(), sp)
 
-    def test_dunder_init_is_empty(self):
-        # Task 2 里 __init__.py 暂时为空（Task 3 再导出）
-        text = (RUNTIME / "coco_merge" / "__init__.py").read_text(encoding="utf-8")
-        self.assertEqual(text.strip(), "")
+    def test_package_exports_status_and_acknowledge(self):
+        import coco_merge
+        import coco_merge.hook as hook
+
+        self.assertTrue(callable(coco_merge.status))
+        self.assertTrue(callable(coco_merge.acknowledge))
+        self.assertIs(coco_merge.status, hook.status)
 
 
 class StateTest(TempRootCase):
