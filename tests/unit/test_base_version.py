@@ -6,14 +6,15 @@
 
 import hashlib
 import json
-import os
+import subprocess
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 WORKING = Path(r"H:\ok-ww\data\apps\ok-ww\working")
 VERSION_DIR = REPO / "versions" / "v3.8.26"
-UPSTREAM_TAG_DIR = REPO / "ref" / "upstream-v3.8.26"
+REF = REPO / "ref"
+UPSTREAM_TAG_DIR = REF / "upstream-v3.8.26"
 
 # 相对 working，正斜杠，顺序固定（=== paths.TARGETS 的值）
 TARGETS = [
@@ -35,6 +36,17 @@ def sha256(data: bytes) -> str:
 
 def strip_cr(data: bytes) -> bytes:
     return data.replace(b"\r", b"")
+
+
+def git_bytes(*args: str, cwd: Path) -> bytes:
+    r = subprocess.run(
+        ["git", *args], cwd=str(cwd), capture_output=True
+    )
+    if r.returncode != 0:
+        raise AssertionError(
+            f"git {' '.join(args)} 失败：{r.stderr.decode('utf-8', 'replace')}"
+        )
+    return r.stdout
 
 
 class BaseVersionTest(unittest.TestCase):
@@ -99,6 +111,46 @@ class BaseVersionTest(unittest.TestCase):
         for pattern in ("versions/**", "overlay/**", "data/**"):
             with self.subTest(pattern=pattern):
                 self.assertIn(f"{pattern} -text", text)
+
+    def test_merged_eol_matches_base(self):
+        # 长期保留：Task 6 起 merged 会被手工修改，但换行必须跟 base 一致，
+        # 否则 git merge-file 会把每一行都当成冲突。
+        for rel in TARGETS:
+            with self.subTest(rel=rel):
+                base = (VERSION_DIR / "base" / rel).read_bytes()
+                merged = (VERSION_DIR / "merged" / rel).read_bytes()
+                if b"\r\n" not in base:
+                    self.assertEqual(
+                        merged.count(b"\r"), 0, "base 是 LF，merged 里不得出现 \\r"
+                    )
+                else:
+                    self.assertEqual(
+                        merged.count(b"\n"),
+                        merged.count(b"\r\n"),
+                        "base 是 CRLF，merged 里每个 \\n 前都必须有 \\r",
+                    )
+
+    def test_refs_checked_out_without_eol_conversion(self):
+        # ref/ 的克隆必须 core.autocrlf=false，工作区字节 == git 对象库里的字节，
+        # 否则从 coco 搬代码进 merged 会带进 \r。
+        for name in ("coco-ww", "upstream"):
+            with self.subTest(repo=name):
+                repo = REF / name
+                value = git_bytes("config", "core.autocrlf", cwd=repo).decode().strip()
+                self.assertEqual(value, "false")
+
+        cases = [
+            (REF / "upstream", "v3.8.26:src/char/CharFactory.py",
+             REF / "upstream-v3.8.26" / "src" / "char" / "CharFactory.py"),
+            (REF / "coco-ww", "25c80da:src/char/CustomCharLoader.py",
+             REF / "coco-ww" / "src" / "char" / "CustomCharLoader.py"),
+        ]
+        for repo, rev_path, worktree_file in cases:
+            with self.subTest(file=str(worktree_file.relative_to(REF))):
+                self.assertEqual(
+                    worktree_file.read_bytes(),
+                    git_bytes("show", rev_path, cwd=repo),
+                )
 
 
 if __name__ == "__main__":
