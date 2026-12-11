@@ -1058,6 +1058,51 @@ class BaseCombatTask(CombatCheck):
             config_task = self.get_task_by_class(AutoCombatTask)
         return bool(config_task and config_task.config.get('Switch to Healer before and after Combat'))
 
+    # ---- 记住自己按住了什么, 角色上场异常退出时只松这些(不去碰玩家自己按着的键) ----
+    def _held(self):
+        held = self.__dict__.get('_held_inputs')
+        if held is None:
+            held = self.__dict__['_held_inputs'] = set()
+        return held
+
+    def send_key_down(self, key, after_sleep=0):
+        self._held().add(('key', str(key).lower()))
+        return super().send_key_down(key, after_sleep=after_sleep)
+
+    def send_key_up(self, key, after_sleep=0):
+        self._held().discard(('key', str(key).lower()))
+        return super().send_key_up(key, after_sleep=after_sleep)
+
+    def mouse_down(self, x=-1, y=-1, name=None, key="left"):
+        self._held().add(('mouse', key))
+        return super().mouse_down(x, y, name=name, key=key)
+
+    def mouse_up(self, name=None, key="left"):
+        self._held().discard(('mouse', key))
+        return super().mouse_up(name=name, key=key)
+
+    def release_held_inputs(self, wait_pause=True):
+        """松开记着的按键。wait_pause=False: 暂停中也马上发 (send_key_up 发键前会等到解除暂停)。"""
+        held = list(self._held())
+        for kind, key in held:
+            try:
+                if wait_pause:
+                    if kind == 'mouse':
+                        self.mouse_up(key=key)
+                    else:
+                        self.send_key_up(key)
+                else:
+                    self._held().discard((kind, key))
+                    if kind == 'mouse':
+                        self.executor.interaction.mouse_up(key=key)
+                    else:
+                        self.executor.interaction.send_key_up(self.validate_key(key))
+            except Exception as e:
+                logger.debug(f'release_held_inputs {kind} {key} failed {e}')
+        if held:
+            logger.info(f'released held inputs {held}')
+        return held
+
     def sleep_check(self):
         """休眠指定时间, 并在休眠前后检查战斗状态。
 
