@@ -93,7 +93,6 @@ import coco_merge.hook as hook
 
 hook.install()
 import config
-
 names = [
     "src.char.CharFactory",
     "src.char.BaseChar",
@@ -133,6 +132,21 @@ out = {
     "reload_file": getattr(_auto, "__file__", None),
 }
 print("@@PROBE_JSON@@" + json.dumps(out, ensure_ascii=False))
+'''
+
+# 只触发模式判定、不导入目标模块的探针（用于验证“合并/校验失败”本身）
+DECISION_PROBE_TEMPLATE = '''import json
+
+import coco_merge.hook as hook
+
+hook.install()
+d = hook.current_decision()
+print("@@DECISION_JSON@@" + json.dumps({
+    "mode": d.mode,
+    "reason": d.reason,
+    "details": d.details,
+    "event": d.event,
+}, ensure_ascii=False))
 '''
 
 
@@ -226,9 +240,18 @@ def make_sandbox(tmp: Path, conflicting: bool = False, eol: str = "\n") -> Sandb
     return Sandbox(root=root, working=working, app_dir=app_dir, version=version)
 
 
+def run_decision_probe(sb: Sandbox, env: dict | None = None) -> dict:
+    """只让 finder 做一次模式判定，不导入目标模块。脚本名用 main.py。"""
+    return _run_script(sb, "main.py", DECISION_PROBE_TEMPLATE, "@@DECISION_JSON@@", env)
+
+
 def run_probe(sb: Sandbox, script_name: str = "main.py", env: dict | None = None) -> dict:
+    return _run_script(sb, script_name, PROBE_TEMPLATE, PROBE_SENTINEL, env)
+
+
+def _run_script(sb: Sandbox, script_name: str, template: str, sentinel: str, env: dict | None) -> dict:
     script = sb.working / script_name
-    script.write_text(PROBE_TEMPLATE, encoding="utf-8")
+    script.write_text(template, encoding="utf-8")
 
     child_env = {
         k: v for k, v in os.environ.items() if not k.startswith("COCO_MERGE_")
@@ -254,6 +277,6 @@ def run_probe(sb: Sandbox, script_name: str = "main.py", env: dict | None = None
             f"探针退出码 {r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
         )
     for line in reversed(r.stdout.splitlines()):
-        if line.startswith(PROBE_SENTINEL):
-            return json.loads(line[len(PROBE_SENTINEL):])
+        if line.startswith(sentinel):
+            return json.loads(line[len(sentinel):])
     raise AssertionError(f"探针没有输出 JSON\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}")

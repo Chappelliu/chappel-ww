@@ -32,13 +32,7 @@ PathFinder = importlib.machinery.PathFinder
 # 和 paths.TARGETS 共用（顺序固定）
 TARGETS = paths.TARGETS
 
-TARGET_REL_PATHS = set(TARGETS.values())
-
 CONFIG_MODULE = "config"
-
-# 自动合并留到 Task 4 接上；本任务里直接当作不可用
-def try_auto_merge(state: dict, cur_hashes: dict[str, str]) -> "Decision":
-    return Decision("paused", None, "merge_unavailable")
 
 
 @dataclass
@@ -46,6 +40,50 @@ class Decision:
     mode: str  # "active" / "paused"
     version_dir: Path | None
     reason: str
+    event: dict | None = None
+    details: str = ""
+
+
+# 自动合并（Task 4 接上 merge.auto_merge）。失败时退回暂停，绝不影响启动。
+def try_auto_merge(st: dict, cur_hashes: dict[str, str]) -> "Decision":
+    """在传进来的 st 上原地记录结果（只改 failed/active_version/acknowledged），
+    把 last_event 放进 decision.event；不调用 save_state。
+    """
+    from . import merge as merge_mod
+
+    current = st.get("active_version")
+    try:
+        result = merge_mod.auto_merge(st, cur_hashes)
+    except BaseException as e:
+        log(f"auto_merge 出错：{e!r}")
+        return Decision("paused", None, "git_error")
+
+    now = datetime.now().isoformat(timespec="seconds")
+    if result.ok:
+        to = Path(result.version_dir).name if result.version_dir else None
+        event_type = "switched" if result.reason == "switched" else "merged"
+        st["active_version"] = to
+        if event_type == "merged":
+            st["acknowledged"] = False
+        event = {
+            "type": event_type,
+            "from": current,
+            "to": to,
+            "files": list(result.changed),
+            "reason": result.reason,
+            "time": now,
+        }
+        return Decision("active", result.version_dir, result.reason, event=event)
+
+    event = {
+        "type": "paused",
+        "from": current,
+        "to": None,
+        "files": list(result.changed),
+        "reason": result.reason,
+        "time": now,
+    }
+    return Decision("paused", None, result.reason, event=event, details=result.details[:4000])
 
 
 # ---------------------------------------------------------------------------
@@ -196,14 +234,16 @@ def _guarded_call(fn, *args):
 def _record_decision(st: dict, decision: Decision) -> None:
     """把 mode 和 last_event 写回 state.json。失败只记日志。
 
-    - 暂停：last_event 一律写成 paused（不管原来有没有）。
-    - 启用（base_match / forced 等）：last_event 不动。
+    - decision.event 不为 None：写入它（try_auto_merge 的 merged/switched/paused）。
+    - 否则暂停：写通用 paused；启用：不动 last_event。
     """
     try:
         if not st:
             st = state_mod.load_state()
         st["mode"] = decision.mode
-        if decision.mode == "active":
+        if decision.event is not None:
+            st["last_event"] = dict(decision.event)
+        elif decision.mode == "active":
             if decision.version_dir is not None:
                 st["active_version"] = Path(decision.version_dir).name
         else:
