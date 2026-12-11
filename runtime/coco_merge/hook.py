@@ -220,6 +220,8 @@ def decide() -> Decision:
                     decision = Decision("paused", None, "error: merge")
 
         _record_decision(st, decision)
+        version = Path(decision.version_dir).name if decision.version_dir else None
+        log(f"decision: mode={decision.mode} version={version} reason={decision.reason}")
         return decision
     except BaseException as e:
         log(f"decide 出错：{e!r}\n{traceback.format_exc()}")
