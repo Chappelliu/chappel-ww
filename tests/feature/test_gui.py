@@ -37,6 +37,15 @@ class SafeTabTest(unittest.TestCase):
         self.assertIsNone(tab.inner)
         self.assertIn("x", tab.error_text)
         self.assertIn("logs", tab.error_text)
+        self.assertIn("hook.log", tab.error_text)
+        # 错误说明确实在滚动区的布局里，不只是存了个字符串
+        labels = [
+            tab.vBoxLayout.itemAt(i).widget()
+            for i in range(tab.vBoxLayout.count())
+            if tab.vBoxLayout.itemAt(i).widget() is not None
+        ]
+        matching = [w for w in labels if getattr(w, "text", lambda: "")() == tab.error_text]
+        self.assertEqual(len(matching), 1, "失败说明 QLabel 必须在外壳布局里")
 
     def test_safe_tab_hosts_inner(self):
         import src.gui.SafeCharacterCodeTab as safe_mod
@@ -45,6 +54,42 @@ class SafeTabTest(unittest.TestCase):
         app()
         tab = safe_mod.SafeCharacterCodeTab()
         self.assertIsInstance(tab.inner, CharacterCodeTab)
+
+    def test_executor_is_propagated_to_inner(self):
+        import src.gui.SafeCharacterCodeTab as safe_mod
+
+        app()
+        tab = safe_mod.SafeCharacterCodeTab()
+        self.assertIsNotNone(tab.inner)
+        sentinel = object()
+        tab.executor = sentinel
+        self.assertIs(tab.executor, sentinel)
+        self.assertIs(tab.inner.executor, sentinel)
+
+    def test_icon_falls_back_to_string(self):
+        import src.gui.SafeCharacterCodeTab as safe_mod
+
+        app()
+        tab = safe_mod.SafeCharacterCodeTab()
+        with mock.patch.object(safe_mod, "icon", side_effect=RuntimeError("boom")):
+            self.assertEqual(tab.icon, "code")
+
+    def test_inner_fills_outer_and_screenshot(self):
+        import src.gui.SafeCharacterCodeTab as safe_mod
+
+        app()
+        tab = safe_mod.SafeCharacterCodeTab()
+        tab.resize(1280, 800)
+        tab.show()
+        app().processEvents()
+        try:
+            self.assertGreater(tab.inner.height(), tab.height() / 2, "内层被压得太矮")
+            out = Path(r"H:\ok-ww\coco-merge\docs\verification\character-code-tab.png")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            pixmap = tab.grab()
+            self.assertTrue(pixmap.save(str(out), "PNG"))
+        finally:
+            tab.close()
 
     def test_status_line_logged(self):
         import src.gui.SafeCharacterCodeTab as safe_mod
