@@ -1,0 +1,6 @@
+ref/
+logs/
+state.json
+__pycache__/
+*.pyc
+versions/*.tmp/

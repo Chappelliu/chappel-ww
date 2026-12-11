@@ -1,0 +1,13 @@
+{
+  "upstream_version": "v3.8.26",
+  "source": "manual",
+  "from_version": null,
+  "created": "2026-12-11T10:07:37.769606+00:00",
+  "base_sha256": {
+    "src/char/CharFactory.py": "d25ba5e522c7103944a807ea055a41cb4d39748faf270ef5d0523816bb740cfe",
+    "src/char/BaseChar.py": "033540f7ba52b88c1b28a3b02986c7b67905c979acf3e9265cd0a494a7023490",
+    "src/task/BaseCombatTask.py": "66f3fccca4a9b4bba04b0fe28ab43d4d3e5f085afedbcb13d9a0bd5dd5d9cd34",
+    "src/combat/CombatCheck.py": "e0f94d26e5fd07827e46a76f51c427a2d101d3e7bddccb8b1625cb354f10dfef",
+    "src/task/AutoCombatTask.py": "5a2745060107c860022d4a91928ade659aa0576309b26999ae90231fa10b675a"
+  }
+}

@@ -1,0 +1,4 @@
+# spec §7.9：这些目录里的文件按字节保存，git 不得做换行转换
+versions/** -text
+overlay/** -text
+data/** -text
