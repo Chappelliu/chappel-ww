@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+import traceback
 import unittest
 
 from . import paths
@@ -134,6 +135,7 @@ def main() -> int:
         _run_tests()
     except BaseException as e:
         print(f"校验失败：{e}")
+        traceback.print_exc(file=sys.stdout)
         return 1
     print("校验通过")
     return 0

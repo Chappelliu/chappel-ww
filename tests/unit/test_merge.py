@@ -208,6 +208,23 @@ class FailureModesTest(MergeCase):
         self.assertEqual(out["status"]["mode"], "paused")
         self.assertEqual(self.state()["last_event"]["reason"], "no_git")
 
+    def test_no_git_retries_when_git_available_later(self):
+        # no_git 不写指纹：之后 git 可用时，下次启动要直接重试合并
+        self.append_to_working(AUTOCOMBAT_REL, "UPSTREAM_NEW = 1")
+        self.promote_v2()
+        first = self.probe(env={"COCO_MERGE_GIT": "__none__"})
+        self.assertEqual(first["status"]["mode"], "paused")
+        st = self.state()
+        self.assertEqual(st["last_event"]["reason"], "no_git")
+        self.assertEqual(st["failed"]["v2"]["fingerprint"], "")
+        self.assertFalse((self.sb.root / "versions" / "v2").exists())
+
+        second = self.probe()
+        self.assertEqual(second["status"]["mode"], "active")
+        st2 = self.state()
+        self.assertEqual(st2["last_event"]["type"], "merged")
+        self.assertTrue((self.sb.root / "versions" / "v2").is_dir())
+
     def test_validation_failure_pauses(self):
         self.append_to_working(AUTOCOMBAT_REL, 'raise RuntimeError("boom")')
         self.promote_v2()

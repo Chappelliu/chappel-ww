@@ -478,9 +478,15 @@ def _record_failure(
         if not isinstance(failed, dict):
             failed = {}
             st["failed"] = failed
+        # no_git 不写指纹：用户之后装好 git 时，下次启动应该直接重试，
+        # 而不是被 skip_failed 挡住、非要手动运行「重新合并.cmd」。
+        if result.reason == "no_git":
+            fp = ""
+        else:
+            fp = fingerprint(old_dir, cur_hashes) if old_dir else ""
         failed[version] = {
             "reason": result.reason,
-            "fingerprint": fingerprint(old_dir, cur_hashes) if old_dir else "",
+            "fingerprint": fp,
             "log_dir": str(log_dir) if log_dir else "",
             "details": result.details[:4000],
         }
