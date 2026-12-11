@@ -1,7 +1,7 @@
 # coco-ww 战斗与工坊并入本地 ok-ww：设计
 
 - 日期：2026-12-11
-- 状态：草稿，待用户确认
+- 状态：已确认（2026-12-11）
 - 本地安装：`H:\ok-ww`（ok-ww v3.8.26，Global 配置，pyappify 打包）
 - 本仓库：`H:\ok-ww\coco-merge`（git）
 
