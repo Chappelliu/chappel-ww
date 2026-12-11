@@ -178,8 +178,8 @@ class CombatCheck(BaseWWTask):
 
         撑过上限就退出保护期, 回到原规则(找 3 秒怪, 找不到算脱战)。
         """
-        since = self._f_grace_since
-        if not self._in_combat or since <= 0:
+        since = getattr(self, '_f_grace_since', -1.0)
+        if not getattr(self, '_in_combat', False) or since <= 0:
             return False
         held = time.time() - since
         limit = self.f_grace_limit_seconds()
@@ -189,7 +189,8 @@ class CombatCheck(BaseWWTask):
             return False
         self.middle_click(interval=GRACE_TARGET_INTERVAL)
         now = time.time()
-        if now - self._f_grace_log >= GRACE_LOG_INTERVAL:
+        last_log = getattr(self, '_f_grace_log', 0.0)
+        if now - last_log >= GRACE_LOG_INTERVAL:
             self._f_grace_log = now
             self.log_info(f'F 开始战斗: 还没锁到目标, 不判脱战({held:.0f}s)')
         return True

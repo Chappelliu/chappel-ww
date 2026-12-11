@@ -142,7 +142,11 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
 
     def should_start_combat_by_key(self):
         if self.f_start_enabled:
-            self.note_f_prompt()
+            try:
+                self.note_f_prompt()
+            except Exception as e:
+                # 读 F 提示是尽力而为: 截屏/OCR 失败不能影响战斗判定, 也不该让这一帧报错
+                logger.debug(f'F 开始战斗: 读取 F 提示失败 {e}')
         pressed = self.last_f_press()
         if pressed <= self._f_consumed:
             return False
