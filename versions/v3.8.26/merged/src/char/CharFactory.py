@@ -199,7 +199,7 @@ def get_char_by_pos(task, box, index, old_char):
     char = None
     if old_char and old_char.confidence > 0.92 and old_char.char_name in char_names:
         info = char_dict.get(old_char.char_name)
-        char = _find_registered_char(task, box, info)
+        char = _find_registered_char(task, box, info, threshold=0.85)
         if char:
             cls = info.get('cls')
             if not isinstance(old_char, cls):

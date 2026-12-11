@@ -3,7 +3,12 @@ import time
 from ok import TriggerTask, Logger, TaskDisabledException
 from src.char.CharFactory import char_names
 from src.scene.WWScene import WWScene
-from src.task.BaseCombatTask import BaseCombatTask, NotInCombatException, CharDeadException
+from src.task.BaseCombatTask import (
+    BaseCombatTask,
+    NotInCombatException,
+    CharDeadException,
+    TeamChangedException,
+)
 from src.task.task_icons import task_icon
 
 logger = Logger.get_logger(__name__)
@@ -11,6 +16,7 @@ logger = Logger.get_logger(__name__)
 
 class AutoCombatTask(BaseCombatTask, TriggerTask):
     owns_switch_healer_config = True
+    auto_refresh_team = True
     _reset_combat_on_run = False
 
     def __init__(self, *args, **kwargs):
@@ -82,10 +88,22 @@ class AutoCombatTask(BaseCombatTask, TriggerTask):
         while self.in_combat():
             ret = True
             try:
+                self.check_team_changed()
                 if not switched_to_healer:
                     self.switch_healer()
                     switched_to_healer = True
-                self.get_current_char().perform()
+                current_char = self.get_current_char()
+                if current_char is None:
+                    logger.warning('auto_combat_task current_char is None, resetting combat state')
+                    BaseCombatTask.combat_end(self)
+                    self.reset_auto_combat('current char none')
+                    return ret
+                current_char.perform()
+            except TeamChangedException as e:
+                logger.info(f'auto_combat_task_team_changed {int(time.time() - combat_start)} {e}')
+                BaseCombatTask.combat_end(self)
+                self.reset_auto_combat('team changed')
+                return ret
             except CharDeadException:
                 self.log_error(self.tr('Characters dead'), notify=True)
                 break
