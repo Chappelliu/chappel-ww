@@ -507,6 +507,17 @@ def show_info_bar(parent, message, title=None, error=False):
     show_toast(parent, message, title=title, tone="danger" if error else "success")
 
 
+def set_dialog_width(dialog, width):
+    """设置对话框面板宽度，并让 ok-script 3.0.26 的 Dialog._fit 按这个宽度排版（旧版框架没有 _width，也兼容）。
+
+    _fit 会用构造参数 width 覆盖 panel 的固定宽度（默认 440），所以这里同时改 _width；
+    窗口比请求宽度还窄时，_fit 仍会自动收窄到「窗口宽 - 48」。
+    """
+    dialog.panel.setFixedWidth(width)
+    if hasattr(dialog, "_width"):
+        dialog._width = width
+
+
 class TranslatedDialog(Dialog):
     def __init__(self, parent):
         super().__init__(parent, "")
@@ -590,7 +601,7 @@ def format_workshop_local_time(code, date_only=False):
 class TeamSelectionDialog(TranslatedDialog):
     def __init__(self, characters, defaults, parent=None):
         super().__init__(parent)
-        self.panel.setFixedWidth(440)
+        set_dialog_width(self, 440)
         self.set_dialog_title(coco_tr.tr("Create Team"))
         self.body.addWidget(QLabel(coco_tr.tr("Select 3 different characters"), self.panel))
         self.combos = []
@@ -859,7 +870,7 @@ class ExportTeamDialog(TranslatedDialog):
     def __init__(self, team, prefill, parent=None):
         super().__init__(parent)
         tr = self.tr
-        self.panel.setFixedWidth(720)
+        set_dialog_width(self, 720)
         self.set_dialog_title(tr("Export Team"))
         self.team = list(normalize_team(team))
         prefill = prefill or {}
@@ -1007,7 +1018,7 @@ class ExportTeamDialog(TranslatedDialog):
         if details is None:
             return
         dialog = TranslatedDialog(self.window())
-        dialog.panel.setFixedWidth(560)
+        set_dialog_width(dialog, 560)
         dialog.set_dialog_title(coco_tr.tr("Workshop Preview"))
         dialog.body.addWidget(details_card_label(details, dialog.panel))
         dialog.ok_button.setText(coco_tr.tr("Close"))
@@ -1028,7 +1039,7 @@ class ExportTeamDialog(TranslatedDialog):
 class ImportTeamDialog(TranslatedDialog):
     def __init__(self, manifest, translated_team, parent=None):
         super().__init__(parent)
-        self.panel.setFixedWidth(560)
+        set_dialog_width(self, 560)
         self.set_dialog_title(coco_tr.tr("Import Team"))
         self.add_field(coco_tr.tr("Name"), manifest["name"])
         details = read_details(manifest)
@@ -1061,7 +1072,7 @@ class TeamInfoDialog(TranslatedDialog):
 
     def __init__(self, manifest, translated_team, parent=None):
         super().__init__(parent)
-        self.panel.setFixedWidth(560)
+        set_dialog_width(self, 560)
         self.set_dialog_title(coco_tr.tr("Team Info"))
         self.add_field(coco_tr.tr("Name"), manifest.get("name", ""))
         self.add_field(coco_tr.tr("Author"), manifest.get("author", ""))
@@ -1111,7 +1122,7 @@ class WorkshopDialog(TranslatedDialog):
         # 页签里选中的队伍: 工坊里有这支队伍的代码时默认只看它, 不用每次再搜
         self.team_members = team_workshop_members(team) if team else None
         self.team_only_check = None
-        self.panel.setFixedWidth(1100)
+        set_dialog_width(self, 1100)
         self.panel.setMinimumHeight(560)
         if team_name:
             title = coco_tr.tr("{team_name} - Team Workshop").format(team_name=team_name)
@@ -1345,7 +1356,7 @@ class WorkshopDialog(TranslatedDialog):
         if 0 <= row < len(self.filtered_codes):
             code = self.filtered_codes[row]
             dialog = TranslatedDialog(self.window())
-            dialog.panel.setFixedWidth(560)
+            set_dialog_width(dialog, 560)
             dialog.set_dialog_title(coco_tr.tr("Configuration Details"))
             dialog.add_field(coco_tr.tr("Team"), self._team_display_text(code))
             dialog.add_field(coco_tr.tr("Name"), code.get("name", ""))
@@ -1376,7 +1387,7 @@ class VariantDeleteDialog(TranslatedDialog):
 
     def __init__(self, variants, parent=None):
         super().__init__(parent)
-        self.panel.setFixedWidth(520)
+        set_dialog_width(self, 520)
         self.set_dialog_title("删除存档")
         self.body.addWidget(QLabel("勾选要删掉的存档(生效中的那份不在这里, 删了不能恢复):", self.panel))
         self.list_widget = QListWidget(self.panel)
@@ -2244,7 +2255,7 @@ class CharacterCodeTab(CustomTab):
         # Size the panel for all three translated action labels.
         text_width = max(box.title_label.sizeHint().width(), box.message_label.sizeHint().width()) + 48
         button_width = max(button.sizeHint().width() for button in buttons) * len(buttons) + 96
-        box.panel.setFixedWidth(max(text_width, button_width))
+        set_dialog_width(box, max(text_width, button_width))
         try:
             if box.exec():
                 return "save"

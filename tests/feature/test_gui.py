@@ -26,6 +26,123 @@ def app():
     return _APP
 
 
+WORKSHOP_CODES = [
+    {
+        "name": "Aemeath_Chisa_Denia",
+        "description": "样例工坊队伍",
+        "author": "样例作者",
+        "version": "1.0.0",
+        "members": ["Aemeath", "Chisa", "Denia"],
+        "modified": "2026-12-11T00:00:00Z",
+    },
+    {
+        "name": "Hsin_Lily_Mornye",
+        "description": "第二份样例",
+        "author": "样例作者",
+        "version": "1.0.1",
+        "members": ["Hsin", "Lily", "Mornye"],
+        "modified": "2026-12-10T00:00:00Z",
+    },
+]
+
+
+class DialogWidthTest(unittest.TestCase):
+    """ok-script 3.0.26 的 Dialog._fit 会把面板改回构造参数 width（默认 440）。"""
+
+    def setUp(self):
+        app()
+        from PySide6.QtWidgets import QWidget
+
+        self.window = QWidget()
+        self.window.resize(1400, 900)
+
+    def tearDown(self):
+        self.window.close()
+        self.window.deleteLater()
+
+    def workshop(self):
+        from src.gui.CharacterCodeTab import WorkshopDialog
+
+        return WorkshopDialog(WORKSHOP_CODES, parent=self.window)
+
+    def test_workshop_dialog_keeps_width(self):
+        dialog = self.workshop()
+        dialog.show()
+        dialog._fit()
+        self.assertEqual(dialog.panel.width(), 1100)
+        self.assertGreaterEqual(dialog.panel.width(), 1000, "工坊对话框不能缩成 440")
+
+    def test_export_dialog_keeps_width(self):
+        from src.gui.CharacterCodeTab import ExportTeamDialog
+
+        dialog = ExportTeamDialog(
+            ["Danjin", "Rover", "ShoreKeeper"],
+            {"name": "n", "author": "a", "version": "1.0.1", "details": None},
+            self.window,
+        )
+        dialog.show()
+        dialog._fit()
+        self.assertEqual(dialog.panel.width(), 720)
+
+    def test_dialog_shrinks_in_narrow_window(self):
+        self.window.resize(900, 900)
+        dialog = self.workshop()
+        dialog.show()
+        dialog._fit()
+        self.assertEqual(dialog.panel.width(), 900 - 48)
+
+    def test_confirm_switch_dialog_width(self):
+        from src.gui.CharacterCodeTab import confirmation_dialog, set_dialog_width
+
+        box = confirmation_dialog("Unsaved Changes", "Save before switching?", self.window)
+        try:
+            box.ok_button.setText("Save and Switch")
+            box.cancel_button.setText("Cancel")
+            discard_button = box.add_button("discard", "Discard and Switch")
+            buttons = [box.ok_button, discard_button, box.cancel_button]
+            text_width = max(box.title_label.sizeHint().width(), box.message_label.sizeHint().width()) + 48
+            button_width = max(button.sizeHint().width() for button in buttons) * len(buttons) + 96
+            width = max(text_width, button_width)
+            set_dialog_width(box, width)
+            box.show()
+            box._fit()
+            self.assertEqual(box.panel.width(), min(width, 1400 - 48))
+        finally:
+            box.deleteLater()
+
+    def test_set_dialog_width_without_fit_support(self):
+        from src.gui.CharacterCodeTab import set_dialog_width
+
+        class LegacyDialog:
+            def __init__(self):
+                self.panel = mock.Mock()
+
+        legacy = LegacyDialog()
+        set_dialog_width(legacy, 560)
+        legacy.panel.setFixedWidth.assert_called_once_with(560)
+
+
+class WorkspaceScreenshotTest(unittest.TestCase):
+    def test_workshop_screenshot(self):
+        app()
+        from PySide6.QtWidgets import QWidget
+        from src.gui.CharacterCodeTab import WorkshopDialog
+
+        window = QWidget()
+        window.resize(1400, 900)
+        dialog = WorkshopDialog(WORKSHOP_CODES, parent=window)
+        dialog.show()
+        dialog._fit()
+        app().processEvents()
+        try:
+            out = REPO / "docs" / "verification" / "workshop-dialog.png"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            self.assertTrue(dialog.grab().save(str(out), "PNG"))
+        finally:
+            dialog.close()
+            window.close()
+
+
 class SafeTabTest(unittest.TestCase):
     def test_safe_tab_shows_error_when_inner_fails(self):
         import src.gui.SafeCharacterCodeTab as safe_mod
