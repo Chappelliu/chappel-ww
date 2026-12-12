@@ -90,3 +90,15 @@ coco-merge\
   logs\                   钩子日志、合并记录
   state.json              现行版本、模式、最近事件
 ```
+
+## 来源与许可证
+
+本仓库按 [GNU AGPL-3.0](LICENSE) 发布，与它所基于的两个项目相同：
+
+- [ok-wuthering-waves](https://github.com/ok-oldking/ok-wuthering-waves)（ok-oldking，AGPL-3.0）：
+  `versions/<版本>/base` 是其源码原样拷贝，`versions/<版本>/merged` 是在其基础上修改的版本。
+- [coco-ww](https://github.com/wk321425/coco-ww)（wk321425，AGPL-3.0）：
+  `overlay/src` 下的队伍代码、工坊、MacroKit、角色代码页等模块，`data/` 下的内置队伍代码、头像，
+  以及 `overlay/i18n` 下的翻译，取自或改编自该项目。
+
+角色头像等游戏素材的版权归其各自的权利人所有。
