@@ -50,16 +50,30 @@ def make_temp_root(base: Path) -> Path:
     return root
 
 
+# ok-ww 运行时自己写的目录：用户开着 ok-ww 时快照会误报，排除掉。
+# configs/ 保留在快照里（那是用户数据），变化时在报错信息里加提示。
+RUNTIME_DIRS = {"logs", "cache", "screenshots"}
+RUNTIME_PYCACHE = "__pycache__"
+
+
+def _is_runtime_owned(rel: str) -> bool:
+    parts = rel.split("/")
+    return parts[0] in RUNTIME_DIRS or RUNTIME_PYCACHE in parts
+
+
 def snapshot(root: Path) -> dict[str, tuple[bool, int, int]]:
     result: dict[str, tuple[bool, int, int]] = {}
     if not root.is_dir():
         return result
     for path in root.rglob("*"):
+        rel = path.relative_to(root).as_posix()
+        if _is_runtime_owned(rel):
+            continue
         try:
             st = path.stat()
         except OSError:
             continue
-        result[path.relative_to(root).as_posix()] = (
+        result[rel] = (
             path.is_dir(),
             st.st_size,
             st.st_mtime_ns,
@@ -141,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("  " + line)
             if len(changes) > 200:
                 print(f"  ...还有 {len(changes) - 200} 项")
+            if any(line[2:].split("/", 1)[0] == "configs" for line in changes if len(line) > 2):
+                print("如果 ok-ww 正在运行，configs 的变化可能来自 ok-ww 本身。")
             return 1
 
         logs_after = repo_logs_snapshot()

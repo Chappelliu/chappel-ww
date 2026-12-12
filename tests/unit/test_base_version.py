@@ -71,19 +71,29 @@ class BaseVersionTest(unittest.TestCase):
                 )
 
     def test_working_matches_upstream_tag_ignoring_eol(self):
+        # 跟着当前安装的上游版本走：用户升级后（例如 v3.8.28）这个比较要换 tag，
+        # 不能写死 v3.8.26。versions/v3.8.26/base 的固定基线比较在别的用例里，不受影响。
+        app_dir = WORKING.parent
+        version = json.loads((app_dir / "pyappify-package.json").read_text(encoding="utf-8"))["version"]
+        if not self._has_upstream_tag(version):
+            self.skipTest(f"ref/upstream 缺少 tag {version}，先 git -C ref/upstream fetch origin tag {version}")
+
+        def upstream_bytes(rel):
+            return git_bytes("-c", "core.autocrlf=false", "show", f"{version}:{rel}", cwd=REF / "upstream")
+
         for rel in TARGETS:
             with self.subTest(rel=rel):
                 local = (WORKING / rel).read_bytes()
-                upstream = (UPSTREAM_TAG_DIR / rel).read_bytes()
+                upstream = upstream_bytes(rel)
                 self.assertEqual(
                     strip_cr(local),
                     strip_cr(upstream),
-                    "working 与上游 v3.8.26 tag 内容不一致（忽略换行后）",
+                    f"working 与上游 {version} tag 内容不一致（忽略换行后）",
                 )
         for rel in EXTRA_FILES:
             with self.subTest(rel=rel):
                 local_lines = strip_cr((WORKING / rel).read_bytes()).split(b"\n")
-                upstream_lines = strip_cr((UPSTREAM_TAG_DIR / rel).read_bytes()).split(b"\n")
+                upstream_lines = strip_cr(upstream_bytes(rel)).split(b"\n")
                 self.assertEqual(
                     len(local_lines), len(upstream_lines), "行数不同（忽略换行后）"
                 )
@@ -96,6 +106,14 @@ class BaseVersionTest(unittest.TestCase):
                         f"{rel} 第 {no} 行不一致（忽略换行后）：\n"
                         f"  working : {a!r}\n  upstream: {b!r}",
                     )
+
+    @staticmethod
+    def _has_upstream_tag(tag: str) -> bool:
+        r = subprocess.run(
+            ["git", "-C", str(REF / "upstream"), "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
+            capture_output=True,
+        )
+        return r.returncode == 0
 
     def test_gitattributes_pins_byte_files(self):
         # spec §7.9 字节级要求：git 不得改写这些文件的换行
