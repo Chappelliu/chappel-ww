@@ -2,8 +2,9 @@
 
 设计要点：
 - `install()` 只往 `sys.meta_path` 最前面插一个 finder，不读任何文件；重复调用无副作用。
-- `find_spec` 第一步只做字符串判断（config / TARGETS / 以 "src." 开头），其余模块
-  立即返回 None，不碰文件系统，也不读 state。
+- `find_spec` 第一步只做字符串判断（config / TARGETS / capture 模块 / 以 "src." 开头），
+  其余模块立即返回 None，不碰文件系统，也不读 state。capture 模块的修复与
+  active/paused 无关：它在 `_in_decision()` 判断之前处理，不触发模式判定。
 - 本进程是不是 ok-ww、working 在哪、overlay 索引、模式判定都只在第一次需要时算一次
   并缓存；state.json 每个进程只读一次（除非 decide() 要写回）。
 - 判定、建 overlay 索引本身会触发 import，这些 import 又会进 find_spec。用一个
@@ -33,6 +34,7 @@ PathFinder = importlib.machinery.PathFinder
 TARGETS = paths.TARGETS
 
 CONFIG_MODULE = "config"
+CAPTURE_MODULE = "ok.device.capture_methods.update"
 
 
 @dataclass
@@ -327,12 +329,12 @@ def patch_config(config: dict, mode: str) -> None:
         _append_entry(triggers, paths.FSTART_ENTRY)
 
 
-class _ConfigLoaderWrapper(importlib.abc.Loader):
-    """执行真实的 config.py，然后追加登记项。"""
+class _PostExecLoaderWrapper(importlib.abc.Loader):
+    """执行真实模块，然后回调 callback(module)。回调失败只记日志，不影响导入。"""
 
-    def __init__(self, inner, mode: str):
+    def __init__(self, inner, callback):
         self._inner = inner
-        self._mode = mode
+        self._callback = callback
 
     def create_module(self, spec):
         return self._inner.create_module(spec)
@@ -340,14 +342,43 @@ class _ConfigLoaderWrapper(importlib.abc.Loader):
     def exec_module(self, module):
         self._inner.exec_module(module)
         try:
-            cfg = getattr(module, "config", None)
-            if isinstance(cfg, dict):
-                patch_config(cfg, self._mode)
+            self._callback(module)
         except BaseException as e:
-            log(f"config 追加登记项失败：{e!r}")
+            log(f"模块执行后回调失败：{e!r}")
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
+
+
+def _config_after_exec(module, mode: str) -> None:
+    try:
+        cfg = getattr(module, "config", None)
+        if isinstance(cfg, dict):
+            patch_config(cfg, mode)
+    except BaseException as e:
+        log(f"config 追加登记项失败：{e!r}")
+
+
+class _ConfigLoaderWrapper(_PostExecLoaderWrapper):
+    """执行真实的 config.py，然后追加登记项。"""
+
+    def __init__(self, inner, mode: str):
+        self._mode = mode
+        super().__init__(inner, lambda module: _config_after_exec(module, mode))
+
+
+def _capture_after_exec(module) -> None:
+    from . import capture_fix
+
+    if capture_fix.apply(module):
+        log("capture_fix: 已应用到 ok.device.capture_methods.update")
+
+
+class _CaptureLoaderWrapper(_PostExecLoaderWrapper):
+    """执行真实的 capture update 模块，然后打 WGC/HDR 补丁。"""
+
+    def __init__(self, inner):
+        super().__init__(inner, _capture_after_exec)
 
 
 # ---------------------------------------------------------------------------
@@ -423,9 +454,20 @@ class CocoFinder(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         # 第一步：只做字符串判断，不碰文件系统、不读 state
         is_config = fullname == CONFIG_MODULE
+        is_capture = fullname == CAPTURE_MODULE
         is_target = fullname in TARGETS
-        if not (is_config or is_target or fullname.startswith("src.")):
+        if not (is_config or is_capture or is_target or fullname.startswith("src.")):
             return None
+        if is_capture:
+            # 截图修复与 active/paused 无关：只看是不是 ok-ww 进程，
+            # 放在 _in_decision() 之前，也不调用 current_decision()。
+            try:
+                if not is_ok_ww_process():
+                    return None
+                return self._capture_spec(fullname, path)
+            except BaseException as e:
+                log(f"find_spec({fullname}) 出错，交回正常导入：{e!r}")
+                return None
         if _in_decision():
             return None
         try:
@@ -477,6 +519,22 @@ class CocoFinder(importlib.abc.MetaPathFinder):
             return None
         # 沿用真实 spec：origin、__file__、cached 都保持原样，只换 loader
         real.loader = _ConfigLoaderWrapper(real.loader, decision.mode)
+        return real
+
+    # --- capture 修复 -----------------------------------------------------
+
+    def _capture_spec(self, fullname, path):
+        working = cached_working()
+        if working is None:
+            return None
+        real = PathFinder.find_spec(fullname, path)
+        origin = getattr(real, "origin", None) if real is not None else None
+        if not origin or not _norm(origin).startswith(_norm(working) + os.sep):
+            return None
+        if real.loader is None:
+            return None
+        # 沿用真实 spec：origin、__file__、cached 都保持原样，只换 loader
+        real.loader = _CaptureLoaderWrapper(real.loader)
         return real
 
     # --- overlay ----------------------------------------------------------

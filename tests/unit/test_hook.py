@@ -4,6 +4,7 @@
 脚本名默认 main.py（模拟 ok-ww 进程）。
 """
 
+import importlib.util
 import json
 import os
 import sys
@@ -209,6 +210,87 @@ class InertTest(SandboxCase):
         for fullname in support.TARGETS:
             with self.subTest(module=fullname):
                 self.assertEqual(out["modules"][fullname]["MARK"], "upstream")
+
+
+class CaptureFixHookTest(SandboxCase):
+    def test_capture_module_wrapped_in_ok_ww_process(self):
+        out = self.probe()
+        self.assertTrue(out["capture"]["applied"], out["capture"])
+        self.assertTrue(out["capture"]["update_wrapped"])
+        self.assertTrue(out["capture"]["get_wrapped"])
+        self.assertTrue(
+            Path(out["capture"]["file"]).resolve().is_relative_to(self.sb.working.resolve())
+        )
+
+    def test_capture_module_wrapped_when_paused(self):
+        sb = make_sandbox(self.tmp / "paused-capture", conflicting=True)
+        out = run_probe(sb)
+        self.assertEqual(out["status"]["mode"], "paused")
+        self.assertTrue(out["capture"]["applied"], out["capture"])
+        self.assertTrue(out["capture"]["update_wrapped"])
+        self.assertTrue(out["capture"]["get_wrapped"])
+
+    def test_capture_module_not_wrapped_outside_ok_ww_process(self):
+        out = self.probe(script_name="other.py")
+        self.assertFalse(out["capture"]["applied"], out["capture"])
+        self.assertFalse(out["capture"]["update_wrapped"])
+        self.assertFalse(out["capture"]["get_wrapped"])
+
+    def test_capture_spec_wraps_loader_without_decision(self):
+        hook = import_hook()
+        hook._reset_caches()
+        finder = hook.CocoFinder()
+        cap_dir = self.sb.working / "ok" / "device" / "capture_methods"
+        try:
+            with mock.patch.object(hook, "log"):
+                with mock.patch.object(hook, "is_ok_ww_process", lambda: True):
+                    with mock.patch.object(hook, "cached_working", lambda: self.sb.working):
+                        with mock.patch.object(
+                            hook, "current_decision", side_effect=AssertionError("不应判定")
+                        ) as decision_mock:
+                            with hook._DecisionGuard():
+                                spec = finder.find_spec(
+                                    "ok.device.capture_methods.update", [str(cap_dir)]
+                                )
+                            self.assertIsNotNone(spec)
+                            decision_mock.assert_not_called()
+                            self.assertTrue(
+                                _norm_for_test(spec.origin).startswith(
+                                    _norm_for_test(self.sb.working) + os.sep
+                                )
+                            )
+                            module = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(module)
+        finally:
+            hook._reset_caches()
+        self.assertTrue(getattr(module, "_coco_capture_fix_applied", False))
+        self.assertTrue(
+            getattr(module.update_capture_method, "_coco_capture_fix_wrapped", False)
+        )
+        self.assertTrue(
+            getattr(module.get_win_graphics_capture, "_coco_capture_fix_wrapped", False)
+        )
+
+    def test_capture_not_wrapped_when_origin_outside_working(self):
+        hook = import_hook()
+        hook._reset_caches()
+        finder = hook.CocoFinder()
+        outside_dir = self.tmp / "outside" / "ok" / "device" / "capture_methods"
+        outside_dir.mkdir(parents=True, exist_ok=True)
+        (outside_dir / "update.py").write_text(support.CAPTURE_UPDATE_TEXT, encoding="utf-8")
+        try:
+            with mock.patch.object(hook, "is_ok_ww_process", lambda: True):
+                with mock.patch.object(hook, "cached_working", lambda: self.sb.working):
+                    spec = finder.find_spec(
+                        "ok.device.capture_methods.update", [str(outside_dir)]
+                    )
+        finally:
+            hook._reset_caches()
+        self.assertIsNone(spec)
+
+
+def _norm_for_test(path):
+    return os.path.normcase(os.path.abspath(str(path)))
 
 
 class HookUnitTest(SandboxCase):

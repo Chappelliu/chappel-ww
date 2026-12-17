@@ -86,12 +86,41 @@ CONFIG_TEXT = '''config = {
 }
 '''
 
+CAPTURE_UPDATE_TEXT = '''def get_win_graphics_capture(capture_method, hwnd, exit_event, hdr=False):
+    return None
+
+
+def update_capture_method(config, capture_method, hwnd, exit_event=None, selected_method=None):
+    return None
+'''
+
 PROBE_TEMPLATE = '''import importlib
 import json
 
 import coco_merge.hook as hook
 
 hook.install()
+try:
+    import ok.device.capture_methods.update as _capture_mod
+
+    _capture = {
+        "applied": bool(getattr(_capture_mod, "_coco_capture_fix_applied", False)),
+        "update_wrapped": bool(
+            getattr(_capture_mod.update_capture_method, "_coco_capture_fix_wrapped", False)
+        ),
+        "get_wrapped": bool(
+            getattr(_capture_mod.get_win_graphics_capture, "_coco_capture_fix_wrapped", False)
+        ),
+        "file": getattr(_capture_mod, "__file__", None),
+    }
+except Exception as _capture_e:
+    _capture = {
+        "applied": False,
+        "update_wrapped": False,
+        "get_wrapped": False,
+        "file": None,
+        "error": repr(_capture_e),
+    }
 import config
 names = [
     "src.char.CharFactory",
@@ -128,6 +157,7 @@ out = {
     "config": getattr(config, "config", None),
     "config_file": getattr(config, "__file__", None),
     "status": hook.status(),
+    "capture": _capture,
     "reload_MARK": getattr(_auto, "MARK", None),
     "reload_file": getattr(_auto, "__file__", None),
 }
@@ -181,6 +211,14 @@ def make_sandbox(tmp: Path, conflicting: bool = False, eol: str = "\n") -> Sandb
     app_dir.mkdir(parents=True, exist_ok=True)
 
     _write(working / "config.py", CONFIG_TEXT, eol)
+    _write(working / "ok" / "__init__.py", "", eol)
+    _write(working / "ok" / "device" / "__init__.py", "", eol)
+    _write(working / "ok" / "device" / "capture_methods" / "__init__.py", "", eol)
+    _write(
+        working / "ok" / "device" / "capture_methods" / "update.py",
+        CAPTURE_UPDATE_TEXT,
+        eol,
+    )
     _write(working / "src" / "__init__.py", "", eol)
     _write(working / "src" / "gui" / "__init__.py", "", eol)
     for d in ("src/char", "src/task", "src/combat"):
