@@ -785,13 +785,25 @@ def export_custom_team(team, destination, name, description, author, version, al
             if not folder.is_dir():
                 archive.writestr(f"{class_name}.py", read_builtin_char_code(_registered_char_classes()[class_name]))
             else:
-                code_path = get_team_import_file(class_names, class_name) if imported else folder / f"{class_name}.py"
-                if not code_path.is_file():
-                    raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
-                code = code_path.read_bytes().decode("utf-8")
+                if imported:
+                    code_path = get_team_import_file(class_names, class_name)
+                    if not code_path.is_file():
+                        raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
+                    code = code_path.read_bytes().decode("utf-8")
+                    write_raw_path = code_path
+                else:
+                    # coco-merge 修正（上游 v2.0.9 未含）：导出现在跑的代码；旧内置副本给现在的内置代码，缺 .py 仍报错
+                    code_path = folder / f"{class_name}.py"
+                    if not code_path.is_file():
+                        raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
+                    code = read_team_char_code(class_names, _team_char_classes(class_names)[class_name])
+                    write_raw_path = None  # 现在跑的可能是内置代码，不能直接拷旧副本文件
                 shared = inline_shared_modules(code)
                 if shared == code:
-                    archive.write(code_path, f"{class_name}.py")
+                    if write_raw_path is not None:
+                        archive.write(write_raw_path, f"{class_name}.py")
+                    else:
+                        archive.writestr(f"{class_name}.py", code.encode("utf-8"))
                 else:
                     _validate_character_code(shared, class_name, code_path)
                     archive.writestr(f"{class_name}.py", shared.encode("utf-8"))

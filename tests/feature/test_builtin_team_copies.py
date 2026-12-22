@@ -18,6 +18,7 @@ import sys
 import tempfile
 import types
 import unittest
+import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
@@ -330,6 +331,41 @@ class CreatedTeamTest(TempTeamCase):
         self.assertEqual(self.file('Hsin'), builtin_code('Hsin'))
         self.assertEqual(self.file('Lily'), builtin_code('Lily'))
         self.assertEqual(self.file('Suoming'), new)
+
+
+class ExportStaleCopyTest(TempTeamCase):
+    """新建的队伍(内置副本旧了)导出给现在的内置代码, 手改过的照原样导出, 缺 .py 仍报错。"""
+
+    def setUp(self):
+        super().setUp()
+        with builtin_code_was({name: old_builtin(name) for name in ('Hsin', 'Lily')}):
+            loader.create_custom_team(TEAM)
+        self.dest = Path(self.temp.name) / 'out'
+
+    def exported(self):
+        path = loader.export_custom_team(TEAM, self.dest, 'n', 'desc', 'a', '1.0.0')
+        with zipfile.ZipFile(path) as archive:
+            return {name: archive.read(f'{name}.py').decode('utf-8') for name in TEAM}
+
+    def test_export_uses_current_builtin_for_stale_copy(self):
+        codes = self.exported()
+        for name in TEAM:
+            with self.subTest(name=name):
+                self.assertEqual(codes[name], builtin_code(name))
+
+    def test_export_keeps_hand_edited_code(self):
+        edited = custom_code('Lily', 'edited')
+        self.write('Lily', edited)
+        codes = self.exported()
+        self.assertEqual(codes['Lily'], edited)
+        self.assertEqual(codes['Hsin'], builtin_code('Hsin'))
+        self.assertEqual(codes['Suoming'], builtin_code('Suoming'))
+
+    def test_export_missing_member_file_still_errors(self):
+        (self.folder / 'Suoming.py').unlink()
+        expected = f"Missing code for {loader.get_english_char_name('Suoming')}"
+        with self.assertRaisesRegex(ValueError, re.escape(expected)):
+            self.exported()
 
 
 class UnchangedTest(TempTeamCase):
