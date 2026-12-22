@@ -50,12 +50,40 @@ def git_bytes(*args: str, cwd: Path) -> bytes:
 
 
 class BaseVersionTest(unittest.TestCase):
-    def test_base_bytes_equal_working(self):
+    def test_base_bytes_match_upstream_tag_ignoring_eol(self):
+        tag = "v3.8.26"
+        if not self._has_upstream_tag(tag):
+            self.skipTest(f"ref/upstream 缺少 tag {tag}，先 git -C ref/upstream fetch origin tag {tag}")
+        for rel in TARGETS:
+            with self.subTest(rel=rel):
+                upstream = git_bytes("-c", "core.autocrlf=false", "show", f"{tag}:{rel}", cwd=REF / "upstream")
+                self.assertEqual(
+                    strip_cr((VERSION_DIR / "base" / rel).read_bytes()),
+                    strip_cr(upstream),
+                    f"versions/{tag}/base 与上游 {tag} tag 不一致（忽略换行后）",
+                )
+
+    def test_working_bytes_equal_active_base(self):
+        state_file = REPO / "state.json"
+        if not state_file.is_file():
+            self.skipTest("缺少 state.json，还没有生效版本")
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            self.skipTest(f"state.json 读不了：{e!r}")
+        active = state.get("active_version") if isinstance(state, dict) else None
+        if not active:
+            self.skipTest("state.json 没有 active_version")
+        base_dir = REPO / "versions" / active / "base"
+        if not base_dir.is_dir():
+            self.skipTest(f"versions/{active}/base 不存在")
         for rel in TARGETS:
             with self.subTest(rel=rel):
                 self.assertEqual(
-                    (VERSION_DIR / "base" / rel).read_bytes(),
+                    (base_dir / rel).read_bytes(),
                     (WORKING / rel).read_bytes(),
+                    f"{rel} 与当前生效版本 {active} 的 base 不一致：ok-ww 更新后还没重新合并"
+                    "（重启 ok-ww 触发自动合并，或运行 重新合并.cmd）",
                 )
 
     def test_meta_hashes_match_base(self):
