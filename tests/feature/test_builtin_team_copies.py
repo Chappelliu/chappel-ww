@@ -368,6 +368,39 @@ class ExportStaleCopyTest(TempTeamCase):
             self.exported()
 
 
+class ExportUnregisteredMemberTest(TempTeamCase):
+    """直接写进目录的队伍里有 ok-ww 未注册的角色(如 Anna): 整队照旧直接打包目录里的 .py。"""
+
+    TEAM = ('Anna', 'Hsin', 'Suoming')
+
+    def setUp(self):
+        super().setUp()
+        self.dest = Path(self.temp.name) / 'out'
+
+    def write_direct_team(self):
+        folder = loader.get_custom_team_folder(self.TEAM, create=True)
+        files = {}
+        for name in self.TEAM:
+            files[name] = f"class {name}:\n    MARK = 'direct'\n".encode('utf-8')
+            (folder / f"{name}.py").write_bytes(files[name])
+        return files
+
+    def export_without_anna_registered(self):
+        real = loader._registered_char_classes()
+        registered = {name: cls for name, cls in real.items() if name != 'Anna'}
+        self.assertNotIn('Anna', registered)  # 以后 ok-ww 加了安娜，这个用例也还是测未注册
+        with mock.patch.object(loader, '_registered_char_classes', return_value=registered):
+            return loader.export_custom_team(self.TEAM, self.dest, 'n', 'desc', 'a', '1.0.0')
+
+    def test_export_packages_direct_files_as_is(self):
+        files = self.write_direct_team()
+        path = self.export_without_anna_registered()
+        with zipfile.ZipFile(path) as archive:
+            for name, content in files.items():
+                with self.subTest(name=name):
+                    self.assertEqual(archive.read(f'{name}.py'), content)
+
+
 class UnchangedTest(TempTeamCase):
     """导入模式、没有导入副本(代码直接写进队伍目录)的队伍照旧。"""
 

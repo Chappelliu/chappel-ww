@@ -785,6 +785,9 @@ def export_custom_team(team, destination, name, description, author, version, al
     # A team shares its imported code whichever side is in effect right now; a team
     # never imported shares its current code.
     imported = team_code_state(class_names) != TEAM_CODE_STATE_NONE
+    # coco-merge 修正（上游 v2.0.9 未含）：全员都已注册才用 read_team_char_code；有未注册角色时整队照旧直接打包目录里的 .py
+    registered = _registered_char_classes() if folder.is_dir() and not imported else {}
+    use_running_code = not imported and all(name in registered for name in class_names)
     with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(TEAM_MANIFEST_FILE, json.dumps(manifest, ensure_ascii=False, indent=2))
         for class_name in class_names:
@@ -797,13 +800,19 @@ def export_custom_team(team, destination, name, description, author, version, al
                         raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
                     code = code_path.read_bytes().decode("utf-8")
                     write_raw_path = code_path
-                else:
-                    # coco-merge 修正（上游 v2.0.9 未含）：导出现在跑的代码；旧内置副本给现在的内置代码，缺 .py 仍报错
+                elif use_running_code:
+                    # 全员已注册：导出现在跑的代码；旧内置副本给现在的内置代码，缺 .py 仍报错
                     code_path = folder / f"{class_name}.py"
                     if not code_path.is_file():
                         raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
-                    code = read_team_char_code(class_names, _team_char_classes(class_names)[class_name])
+                    code = read_team_char_code(class_names, registered[class_name])
                     write_raw_path = None  # 现在跑的可能是内置代码，不能直接拷旧副本文件
+                else:
+                    code_path = folder / f"{class_name}.py"
+                    if not code_path.is_file():
+                        raise ValueError(f"Missing code for {get_english_char_name(class_name)}")
+                    code = code_path.read_bytes().decode("utf-8")
+                    write_raw_path = code_path
                 shared = inline_shared_modules(code)
                 if shared == code:
                     if write_raw_path is not None:
