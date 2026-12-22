@@ -189,9 +189,9 @@ class OverlayClosureTest(unittest.TestCase):
             with self.subTest(team=team.name):
                 self.assertTrue((team / "team.json").is_file())
         heads = [p for p in (DATA / "char_heads").iterdir() if p.is_file() and p.suffix.lower() == ".png"]
-        self.assertEqual(len(heads), 58)
+        self.assertEqual(len(heads), 59)
         all_heads = [p for p in (DATA / "char_heads").rglob("*.png")]
-        self.assertEqual(len(all_heads), 73)  # 含 cards/、variants/ 的皮肤头像
+        self.assertEqual(len(all_heads), 74)  # 含 cards/、variants/ 的皮肤头像
         for locale in LOCALES:
             with self.subTest(locale=locale):
                 self.assertTrue(

@@ -1,6 +1,7 @@
 """角色代码页（工坊/队伍代码/存档编辑）。
 
-从 coco-ww 25c80da 的 src/gui/CharacterCodeTab.py 移植，只做了这些改动：
+从 coco-ww 25c80da（v2.0.2）的 src/gui/CharacterCodeTab.py 移植，2026-12-22 同步到
+53d6501（v2.0.9），只做了这些改动：
 - 所有 coco_tr.tr(...) 改走 overlay 的 coco_tr.tr（spec §7.12 的 .mo 兜底）；
   TranslatedDialog.tr 和 translate_ui 同样走 coco_tr。
 - 头像函数从 src.gui.team_heads 导入（不再从 src.gui.EndgameTab 导入，
@@ -69,7 +70,8 @@ from src.char.CustomCharLoader import (
     TEAM_CODE_MODE_BUILTIN, TEAM_CODE_MODE_IMPORT, TEAM_CODE_STATE_NONE,
     changed_import_members, create_custom_team, team_runs_custom_code, delete_custom_team, drifted_team_members,
     export_custom_team, get_custom_team_folder, get_english_char_name, get_team_key,
-    import_custom_team, inspect_team_archive, list_custom_teams, normalize_custom_teams, normalize_team_code,
+    import_custom_team, inspect_team_archive, keep_drifted_code_as_import, list_custom_teams,
+    normalize_custom_teams, normalize_team_code,
     normalize_team, read_builtin_char_code, read_team_char_code, read_team_manifest,
     save_team_code_as_import, switch_all_teams_code_mode, switch_team_code_mode, team_code_state,
 )
@@ -109,7 +111,7 @@ TEAM_CODE_STATE_ROLE = Qt.UserRole + 1
 
 
 def _state_colors(state):
-    custom = state in (TEAM_CODE_MODE_IMPORT, "custom")
+    custom = state in (TEAM_CODE_MODE_IMPORT, "custom", "edited")
     return TEAM_CODE_STATE_COLORS[TEAM_CODE_MODE_IMPORT if custom else TEAM_CODE_MODE_BUILTIN]
 
 
@@ -174,21 +176,26 @@ class TeamListDelegate(QStyledItemDelegate):
 
 
 TEAM_DOT_CUSTOM = "custom"
+TEAM_DOT_EDITED = "edited"
 
 
 def team_dot_state(team, state):
     """圆点按实际在跑的代码画: 导入的、或者直接写在队伍目录里和内置不一样的, 都算自定义(蓝);
-    只有真在跑内置代码才红。state 仍是 team_code_state 的结果, 切换按钮照旧只认它。"""
+    只有真在跑内置代码才红。state 仍是 team_code_state 的结果, 切换按钮照旧只认它。
+
+    内置模式下的内置代码副本比现在的内置代码旧了也跑现在的内置代码, 照样红; 副本被手改过、跑的是改过的代码才蓝。"""
     if state == TEAM_CODE_MODE_IMPORT:
         return state
     if state == TEAM_CODE_MODE_BUILTIN:
-        return state
+        return TEAM_DOT_EDITED if team_runs_custom_code(team) else state
     return TEAM_DOT_CUSTOM if team_runs_custom_code(team) else TEAM_CODE_MODE_BUILTIN
 
 
 def team_state_tooltip(state):
     if state == TEAM_DOT_CUSTOM:
         return "自定义代码生效中（直接写在队伍目录里，没有导入副本）"
+    if state == TEAM_DOT_EDITED:
+        return "内置模式下改过的代码生效中"
     if state == TEAM_CODE_MODE_IMPORT:
         return translate_ui("Imported code is in effect")
     if state == TEAM_CODE_MODE_BUILTIN:
@@ -503,6 +510,15 @@ def confirmation_dialog(title, content, parent):
     return Dialog(parent, title, content)
 
 
+def run_dialog(dialog):
+    """开着弹窗等它关, 返回点没点确定, 关了就销毁: kit 的 Dialog 关掉只是藏起来, 还挂在主窗口上、主窗口的事件过滤器
+    也一直装着, 不销毁的话每开一次就多留一整套控件。关了还要读里面填的, 自己 try/finally 读完再 deleteLater。"""
+    try:
+        return dialog.exec()
+    finally:
+        dialog.deleteLater()
+
+
 def show_info_bar(parent, message, title=None, error=False):
     show_toast(parent, message, title=title, tone="danger" if error else "success")
 
@@ -652,8 +668,19 @@ def details_member_name(member):
     return translate_ui(get_english_char_name(member.get("char")))
 
 
-def details_card_text(details):
-    return card_html(details, translate_ui, details_member_name, team_head_uri)
+def fetch_and_cache_workshop_teams():
+    """拉工坊索引(要联网, 放后台线程), 顺手存进自动打本用的那份缓存: 自动打本、队伍说明读的都是缓存, 这样两边不会一新一旧。"""
+    from src.endgame.axis_catalog import save_workshop_codes
+    codes = fetch_all_workshop_teams()
+    try:
+        save_workshop_codes(codes)
+    except OSError as e:  # 存不上不影响打开工坊
+        logger.warning(f"save workshop index cache failed: {e}")
+    return codes
+
+
+def details_card_text(details, notes_limit=None):
+    return card_html(details, translate_ui, details_member_name, team_head_uri, notes_limit=notes_limit)
 
 
 def details_description(details):
@@ -1023,7 +1050,7 @@ class ExportTeamDialog(TranslatedDialog):
         dialog.body.addWidget(details_card_label(details, dialog.panel))
         dialog.ok_button.setText(coco_tr.tr("Close"))
         dialog.set_cancel_visible(False)
-        dialog.exec()
+        run_dialog(dialog)
 
     def values(self):
         details = self._details or clean_details(self._collect(), self.team)
@@ -1070,7 +1097,8 @@ class ImportTeamDialog(TranslatedDialog):
 class TeamInfoDialog(TranslatedDialog):
     """The team.json an import keeps, so the author's notes stay readable after importing."""
 
-    def __init__(self, manifest, translated_team, parent=None):
+    def __init__(self, manifest, translated_team, parent=None, details=None):
+        """details: 调用方找好的配置(本地 team.json 没存时借工坊里同一份的); 不给就只看 manifest 自己的。"""
         super().__init__(parent)
         set_dialog_width(self, 560)
         self.set_dialog_title(coco_tr.tr("Team Info"))
@@ -1078,7 +1106,8 @@ class TeamInfoDialog(TranslatedDialog):
         self.add_field(coco_tr.tr("Author"), manifest.get("author", ""))
         self.add_field(coco_tr.tr("Version"), manifest.get("version", ""))
         self.add_field(coco_tr.tr("Team"), translated_team)
-        details = read_details(manifest)
+        if details is None:
+            details = read_details(manifest)
         if details is not None:
             self.body.addWidget(details_card_label(details, self.panel))
         else:
@@ -1378,7 +1407,7 @@ class WorkshopDialog(TranslatedDialog):
 
             dialog.ok_button.setText(coco_tr.tr("Import"))
             dialog.cancel_button.setText(coco_tr.tr("Close"))
-            if dialog.exec():
+            if run_dialog(dialog):
                 self.import_requested.emit(code)
 
 
@@ -1794,11 +1823,15 @@ class CharacterCodeTab(CustomTab):
         if not stored:
             return
         dialog = VariantDeleteDialog(stored, self.window())
-        if not dialog.exec():
-            return
+        try:
+            if not dialog.exec():
+                return
+            selected = dialog.selected_ids()
+        finally:
+            dialog.deleteLater()
         deleted = 0
         try:
-            for variant_id in dialog.selected_ids():
+            for variant_id in selected:
                 delete_variant(team, variant_id)
                 deleted += 1
         except Exception as e:
@@ -1836,7 +1869,7 @@ class CharacterCodeTab(CustomTab):
         members = team_workshop_members(team)
 
         def work():
-            codes = [code for code in fetch_all_workshop_teams() if workshop_code_members(code) == members]
+            codes = [code for code in fetch_and_cache_workshop_teams() if workshop_code_members(code) == members]
             infos, failed = [], []
             for code in codes:
                 try:
@@ -1890,7 +1923,15 @@ class CharacterCodeTab(CustomTab):
         item = self.team_list.currentItem()
         if self.current_team is None or item is None:
             return
-        TeamInfoDialog(read_team_manifest(self.current_team), item.text(), self.window()).exec()
+        from src.endgame.axis_catalog import manifest_details
+        manifest = read_team_manifest(self.current_team)
+        try:
+            # 新版导出窗口出来之前导入的队伍 team.json 里没有配置, 工坊里同一份(名称+作者+版本)补过的照样显示卡片
+            details = manifest_details(self.current_team, manifest)
+        except Exception as e:  # noqa: BLE001 找不到就显示原说明
+            logger.warning(f"team info details lookup failed: {e}")
+            details = None
+        run_dialog(TeamInfoDialog(manifest, item.text(), self.window(), details=details))
 
     def _member_selected(self, index):
         if index < 0 or self.current_team is None or self.suppress_selection_guard:
@@ -1944,7 +1985,7 @@ class CharacterCodeTab(CustomTab):
 
     def _confirm_discard_changes(self):
         box = confirmation_dialog(coco_tr.tr("Unsaved Changes"), coco_tr.tr("Discard unsaved character code changes?"), self.window())
-        return bool(box.exec())
+        return bool(run_dialog(box))
 
     def _guard_unsaved_changes(self):
         """Ask before unsaved code gets dropped and return whether to go on.
@@ -1963,9 +2004,12 @@ class CharacterCodeTab(CustomTab):
         if len(defaults) != 3:
             defaults = self.characters[:3]
         dialog = TeamSelectionDialog(self.characters, defaults, self.window())
-        if not dialog.exec():
-            return
-        team = normalize_team(dialog.selected_names())
+        try:
+            if not dialog.exec():
+                return
+            team = normalize_team(dialog.selected_names())
+        finally:
+            dialog.deleteLater()
         try:
             create_custom_team(team)
             self._refresh_team_list(team)
@@ -1984,7 +2028,7 @@ class CharacterCodeTab(CustomTab):
             coco_tr.tr("Permanently delete the team {team}?").format(team=team_name),
             self.window(),
         )
-        if not box.exec():
+        if not run_dialog(box):
             return
         try:
             delete_custom_team(team)
@@ -2062,7 +2106,7 @@ class CharacterCodeTab(CustomTab):
         )
         box.ok_button.setText(coco_tr.tr("Save"))
         box.cancel_button.setText(translate_ui("Cancel"))
-        return bool(box.exec())
+        return bool(run_dialog(box))
 
     @staticmethod
     def _switch_all_target(states):
@@ -2147,7 +2191,7 @@ class CharacterCodeTab(CustomTab):
         box = confirmation_dialog(translate_ui("Switch All Team Code"), content, self.window())
         box.ok_button.setText(translate_ui("Switch"))
         box.cancel_button.setText(translate_ui("Cancel"))
-        if not box.exec():
+        if not run_dialog(box):
             return
         try:
             summary = switch_all_teams_code_mode(target)
@@ -2222,11 +2266,12 @@ class CharacterCodeTab(CustomTab):
             box = confirmation_dialog(translate_ui("Switch Character Code"), content, self.window())
             box.ok_button.setText(translate_ui("Switch"))
             box.cancel_button.setText(translate_ui("Cancel"))
-            if not box.exec():
+            if not run_dialog(box):
                 return
         try:
             if keep_drifted:
-                save_team_code_as_import(team, {})
+                # 只把对不上的存成导入代码; 内置模式下别人现在跑的是内置代码, 不能拿它顶掉导入的轴
+                keep_drifted_code_as_import(team)
             if team_code_state(team) != target:
                 switch_team_code_mode(team, target)
             reloaded = self._reload_live_team_code(team)
@@ -2272,7 +2317,7 @@ class CharacterCodeTab(CustomTab):
             translate_ui("Reset Character Code"),
             translate_ui("Reset this character to built in code for this team?"),
             self.window())
-        if not box.exec():
+        if not run_dialog(box):
             return
         self.editor.setPlainText(read_builtin_char_code(self.current_char_cls))
 
@@ -2329,12 +2374,15 @@ class CharacterCodeTab(CustomTab):
             return
         default_name = "_".join(get_english_char_name(name).replace(" ", "_") for name in team)
         dialog = ExportTeamDialog(team, self._export_prefill(team, default_name), self.window())
-        if not dialog.exec():
-            return
+        try:
+            if not dialog.exec():
+                return
+            values = dialog.values()
+        finally:
+            dialog.deleteLater()
         destination = QFileDialog.getExistingDirectory(self.window(), coco_tr.tr("Choose Export Folder"))
         if not destination:
             return
-        values = dialog.values()
         try:
             path = export_custom_team(team, destination, **values, allow_builtin=allow_builtin)
             show_info_bar(self.window(), coco_tr.tr("Team exported to {path}").format(path=path), title=coco_tr.tr("Success"))
@@ -2347,7 +2395,8 @@ class CharacterCodeTab(CustomTab):
             logger.warning(f"save team export draft failed: {e}")
 
     def _export_prefill(self, team, default_name):  # noqa: C901
-        """导出窗口预填: 上次导出这队填的 > 本地 team.json 的配置 > 从它的旧说明里认 > 空的。
+        """导出窗口预填: 上次导出这队填的 > 本地 team.json 的配置 > 工坊里同一份代码(名称+作者+版本)的配置
+        > 从它的旧说明里认 > 空的。
 
         作者记全局上次填的; 版本号在上一版上加 0.0.1; 命座没认出来的从自动打本的角色库补, 漂泊者形态按队友猜。
         """
@@ -2368,7 +2417,12 @@ class CharacterCodeTab(CustomTab):
                 logger.debug(f"export prefill read manifest failed: {e}")
                 manifest = {}
             description = str(manifest.get("description") or "")
-            details = read_details(manifest, class_names)
+            try:
+                from src.endgame.axis_catalog import manifest_details
+                details = manifest_details(class_names, manifest)
+            except Exception as e:  # noqa: BLE001 找不到就从旧说明里认
+                logger.debug(f"export prefill workshop details failed: {e}")
+                details = read_details(manifest, class_names)
             if details is None and description.strip():
                 details = parse_legacy_description(description, class_names)
                 if not details.get("slot_known"):
@@ -2420,11 +2474,11 @@ class CharacterCodeTab(CustomTab):
                 return
             dialog = WorkshopDialog(codes, parent=self.window(), team=self.current_team)
             dialog.import_requested.connect(lambda code: self._import_workshop_code(code, dialog))
-            dialog.exec()
+            run_dialog(dialog)  # 下载时整个窗口置灰关不掉, 下完(done 里)它还在
 
         # 拉索引要联网(最坏每个入口等 8 秒), 放后台, 拉到了再开对话框
         self._set_workshop_busy(True)
-        self._run_in_background(fetch_all_workshop_teams, done)
+        self._run_in_background(fetch_and_cache_workshop_teams, done)
 
     def _import_workshop_code(self, code, parent):
         if self.workshop_busy:
@@ -2452,7 +2506,7 @@ class CharacterCodeTab(CustomTab):
             box = confirmation_dialog(translate_ui("Invalid Team Archive"), str(e), self.window())
             box.ok_button.setText(translate_ui("Close"))
             box.cancel_button.hide()
-            box.exec()
+            run_dialog(box)
             return False
         return self._confirm_and_import(info)
 
@@ -2461,7 +2515,7 @@ class CharacterCodeTab(CustomTab):
             coco_tr.tr(name.strip()) for name in info["manifest"]["team"].split(",")
         )
         dialog = ImportTeamDialog(info["manifest"], translated_team, self.window())
-        if not dialog.exec():
+        if not run_dialog(dialog):
             return False
         try:
             # 队伍原来的代码不覆盖, 收进存档库, 之后能在「存档」下拉里换回来
@@ -2604,8 +2658,3 @@ class CharacterCodeTab(CustomTab):
         if not self.show_char_feature_image:
             self.show_char_feature_image = True
         self._update_char_image()
-
-    def hideEvent(self, event):
-        if self._has_unsaved_changes():
-            self._confirm_discard_changes()
-        super().hideEvent(event)

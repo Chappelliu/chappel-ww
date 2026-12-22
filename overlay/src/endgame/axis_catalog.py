@@ -26,7 +26,7 @@ from src.char.CustomCharLoader import (
 from src.endgame.characters import (
     DUAL_MODES, ROVER, ROVER_FORM_BY_TEAMMATE, ROVER_FORM_WORDS, ROVER_FORM_ZH, ROVER_FORMS, char_info,
     class_from_display,
-    match_member, short_names,
+    match_member, short_names, team_modes,
 )
 
 logger = Logger.get_logger(__name__)
@@ -78,6 +78,8 @@ NATIVE_STANDARD_TEAMS = [
     'Cartethyia,Ciaccona,Youhu', 'Hsin,Douling,Suisui', 'Hsin,Rover,Suisui', 'Hsin,Jinhsi,ShoreKeeper',
     'Changli,Jinhsi,Verina', 'Chixia,Hiyuki,Youhu', 'Douling,Lucy,Rebecca', 'Camellya,Sanhua,ShoreKeeper',
     'Jinhsi,Zhezhi,Verina', 'Jiyan,Mortefi,Verina', 'Encore,Sanhua,Baizhi', 'Roccia,Cantarella,Phrolova',
+    'Aemeath,Anna,Mornye', 'Anna,Mornye,Suoming', 'Anna,Camellya,ShoreKeeper',  # 安娜打辅助
+    'Anna,Lupa,Mornye', 'Anna,Sanhua,ShoreKeeper',  # 安娜自己当主C
 ]
 
 # 标准队(主流正规阵容, 用户 12-11 要的): 一个主C有能用的标准队时, 换了人的下位替代队排在所有标准队后面。
@@ -94,6 +96,7 @@ STANDARD_LINEUPS = [
     'Qingxiao,Denia,Mornye', 'Qingxiao,Linnai,Mornye',  # 清达莫 清琳莫
     'JingRan,Iuno,ShoreKeeper',  # 景尤守
     'Aemeath,Linnai,Mornye', 'Aemeath,Denia,Chisa',  # 爱琳莫 爱达千
+    'Aemeath,Anna,Mornye',  # 爱娜莫(12-22 照 4.0 安娜攻略加的, 下面的椿娜守一样)
     'Xigelika,Qiuyuan,ShoreKeeper', 'Xigelika,Qiuyuan,Ciaccona',  # 西仇守 西仇夏
     'Xigelika,Qiuyuan,Lily', 'Xigelika,Lucilla,Lily',  # 西仇莉 西洛莉
     'Luhesi,Denia,Mornye',  # 陆达莫
@@ -110,7 +113,7 @@ STANDARD_LINEUPS = [
     'Jiyan,Iuno,Ciaccona',  # 忌尤夏
     'Jinhsi,Zhezhi,Verina', 'Jinhsi,Zhezhi,ShoreKeeper',  # 今折维 今折守
     'Camellya,Linnai,Mornye', 'Camellya,Sanhua,ShoreKeeper', 'Camellya,Roccia,ShoreKeeper',  # 椿琳莫 椿散守 椿洛守
-    'Camellya,Sanhua,Verina',  # 椿散维
+    'Camellya,Sanhua,Verina', 'Camellya,Anna,ShoreKeeper',  # 椿散维 椿娜守
     'Xiangliyao,Linnai,Mornye', 'Xiangliyao,Yinlin,Verina', 'Xiangliyao,Yinlin,ShoreKeeper',  # 相琳莫 相吟维 相吟守
     'Calcharo,Xiangliyao,ShoreKeeper',  # 卡相守
     'Encore,Lupa,Mornye', 'Lingyang,Linnai,Mornye', 'Lingyang,Zhezhi,ShoreKeeper', 'Chixia,Lupa,Brant',
@@ -124,6 +127,9 @@ NATIVE_POSITIONS = {
     'Hiyuki__Lucilla__Suisui': ('Suisui', 'Lucilla', 'Hiyuki'),
     'Chisa__Hiyuki__Lucilla': ('Chisa', 'Lucilla', 'Hiyuki'),
     'Denia__Mornye__Qingxiao': ('Mornye', 'Denia', 'Qingxiao'),
+    'Anna__Mornye__Suoming': ('Mornye', 'Anna', 'Suoming'),
+    'Anna__Lupa__Mornye': ('Mornye', 'Lupa', 'Anna'),
+    'Anna__Sanhua__ShoreKeeper': ('ShoreKeeper', 'Sanhua', 'Anna'),
 }
 
 
@@ -141,7 +147,7 @@ class AxisEntry:
     chain_samples: dict = field(default_factory=dict)  # 作者样本/推荐: 不够只扣分提示
     positions: tuple = ()  # 号位 1/2/3, 可能只认出前几个
     rover_form: Elements | None = None  # 队里有漂泊者时用哪个形态(雷主/风主…); None = 没漂泊者或没认出
-    char_modes: dict = field(default_factory=dict)  # 双模态角色用哪个模态 {类名: '电磁'}; 没写的不切
+    char_modes: dict = field(default_factory=dict)  # 说明里写明的模态 {类名: '电磁'}; 打的时候用 play_modes
     filename: str = ''
     timestamp: int = 0
     code: dict | None = None  # 工坊索引里的原条目, 下载用
@@ -149,6 +155,7 @@ class AxisEntry:
     is_live: bool = False  # local_folder 是不是正在生效的队伍目录
     variant_id: str | None = None
     note: str = ''
+    details: dict | None = None  # 新版导出窗口填的配置(悬停卡片用, 见 TeamDetails); 旧包 None
 
     @property
     def team_key(self):
@@ -156,16 +163,8 @@ class AxisEntry:
 
     @property
     def title(self):
-        """说明第一行; 第一行只是「【使用说明】」这种抬头、下面直接是 1. 2. 条目时说明里没标题,
-        拿包名里英文队名后面那段(「Phoebe_Rover_Zani - 4终夜3终夜循环」→「4终夜3终夜循环」)。"""
-        lines = [line.strip() for line in self.description.splitlines() if line.strip()]
-        while lines and _HEADER_LINE.match(lines[0]):
-            lines.pop(0)
-        if lines and not _LIST_LINE.match(lines[0]):
-            return lines[0]
-        if self.description.strip():
-            return _NAME_TEAM_PREFIX.sub('', self.name).strip() or '(说明没写标题)'
-        return self.name or self.team_key
+        """说明第一行(见 description_title); 说明和包名都是空的拿队伍名。"""
+        return description_title(self.description, self.name) or self.team_key
 
     @property
     def kind_label(self):
@@ -181,6 +180,12 @@ class AxisEntry:
     def runs_custom_code(self):
         return self.source in (SOURCE_WORKSHOP, SOURCE_LOCAL)
 
+    @property
+    def play_modes(self):
+        """打的时候双模态角色各用哪个模态 {类名: 模态}: 写明的(char_modes)照写的, 没写的按队友定
+        (characters.MODE_RULES); 定不下来的不在里面(编队时不切)。"""
+        return team_modes(self.members, self.char_modes, self.rover_form)
+
     def identity(self):
         """同一份代码的身份: 队伍 + 包名 + 作者 + 版本。包名本地是「Buling, Hsin, Suisui」, 导出到工坊变成
         「Buling_Hsin_Suisui」, 比的时候去掉标点空格、不分大小写。"""
@@ -189,6 +194,20 @@ class AxisEntry:
 
 def name_key(text):
     return re.sub(r'[\W_]+', '', str(text or '')).casefold()
+
+
+def description_title(description, name=''):
+    """说明第一行; 第一行只是「【使用说明】」这种抬头、下面直接是 1. 2. 条目时说明里没标题,
+    拿包名里英文队名后面那段(「Phoebe_Rover_Zani - 4终夜3终夜循环」→「4终夜3终夜循环」); 说明是空的返回包名。"""
+    description, name = str(description or ''), str(name or '')
+    lines = [line.strip() for line in description.splitlines() if line.strip()]
+    while lines and _HEADER_LINE.match(lines[0]):
+        lines.pop(0)
+    if lines and not _LIST_LINE.match(lines[0]):
+        return lines[0]
+    if description.strip():
+        return _NAME_TEAM_PREFIX.sub('', name).strip() or '(说明没写标题)'
+    return name
 
 
 def version_key(version):
@@ -240,12 +259,22 @@ def parse_rover_form(name, description, members):
     return None
 
 
+# 这两个人的模态名在说明里只会是在说模态(「电磁心一号位」「震谐爱弥斯」), 见到就算。别人的(霜渐、声骸、聚爆、集谐)
+# 也是异常效应、声骸装备的叫法, 连着「模态」写的(「共鸣模态·霜渐」「集谐模态」)才算
+_MODE_WORD_ENOUGH = ('Hsin', 'Aemeath')
+
+
 def parse_char_modes(name, description, members):
-    """队里双模态角色(心、爱弥斯)用哪个模态: 名字和说明里最早出现的那个模态名; 都没写的不放进结果(编队时不切)。"""
+    """队里双模态角色用哪个模态: 名字和说明里最早出现的那个模态名; 都没写的不放进结果(打的时候按队友定)。"""
     text = '\n'.join((str(name or ''), str(description or '')))
     result = {}
     for member in members:
-        found = [(text.find(word), word) for word in DUAL_MODES.get(member, ()) if word in text]
+        found = []
+        for word in DUAL_MODES.get(member, ()):
+            pattern = word if member in _MODE_WORD_ENOUGH else rf'模态\s*[·・•:：]?\s*{word}|{word}\s*模态'
+            match = re.search(pattern, text)
+            if match:
+                found.append((match.start(), word))
         if found:
             result[member] = min(found)[1]
     return result
@@ -516,6 +545,7 @@ def _entry_from_text(members, source, name, author, version, description, detail
         char_modes=parse_char_modes(name, description, members),
         chain_reqs=hard,
         chain_samples=soft,
+        details=details,
         **extra,
     )
 
@@ -637,21 +667,38 @@ def is_standard_lineup(members, rover_form=None):
 
 
 def merge_local_into_workshop(workshop, local):
-    """同一份代码(队伍+名字+作者+版本)工坊和本地都有: 合成一条工坊条目, 记下本地在哪(生效的优先)。"""
-    by_identity = {}
+    """同一份代码(队伍+名字+作者+版本)工坊和本地都有: 合成一条工坊条目, 记下本地在哪(生效的优先)。
+
+    同作者同版本号的不同包(进入光明的绯洛穗 2链洛 / 0链洛 都叫 Hiyuki_Lucilla_Suisui 1.0.0)先按说明第一行(标题)
+    各对各的本地目录; 标题对不上的(本地 team.json 的说明多半比工坊那份长)再按包名版本对, 只对还没被认走的。"""
+    def best(entries):
+        return next((entry for entry in entries if entry.is_live), entries[0])  # 生效的优先
+
+    groups = {}  # (身份, 标题) → 本地几份(生效的和变体里同一份)
     for entry in local:
-        key = entry.identity()
-        if key not in by_identity or (entry.is_live and not by_identity[key].is_live):
-            by_identity[key] = entry
-    merged, used = [], set()
-    for entry in workshop:
-        found = by_identity.get(entry.identity())
-        if found is not None:
-            entry = replace(entry, local_folder=found.local_folder, is_live=found.is_live,
-                            variant_id=found.variant_id)
-            used.add(entry.identity())
+        groups.setdefault((entry.identity(), name_key(entry.title)), []).append(entry)
+    found, claimed = {}, set()
+    for index, entry in enumerate(workshop):  # 先按标题对
+        key = (entry.identity(), name_key(entry.title))
+        if key in groups:
+            found[index] = best(groups[key])
+            claimed.add(key)
+    for index, entry in enumerate(workshop):  # 标题对不上的按包名版本对(同一身份没被认走的本地几份全算它的)
+        if index in found:
+            continue
+        rest = [key for key in groups if key[0] == entry.identity() and key not in claimed]
+        if rest:
+            found[index] = best([local_entry for key in rest for local_entry in groups[key]])
+            claimed.update(rest)
+    merged = []
+    for index, entry in enumerate(workshop):
+        if index in found:
+            local_entry = found[index]
+            # 配置以工坊那份为准; 工坊索引里没有(旧索引)、本地 team.json 有的, 悬停卡片用本地的
+            entry = replace(entry, local_folder=local_entry.local_folder, is_live=local_entry.is_live,
+                            variant_id=local_entry.variant_id, details=entry.details or local_entry.details)
         merged.append(entry)
-    rest = [entry for entry in local if entry.identity() not in used]
+    rest = [entry for entry in local if (entry.identity(), name_key(entry.title)) not in claimed]
     return merged + rest
 
 
@@ -695,4 +742,43 @@ def refresh_workshop_codes(path=WORKSHOP_CACHE):
     codes = fetch_all_workshop_teams()
     save_workshop_codes(codes, path)
     return len(codes)
+
+
+def workshop_cache_stamp(path=WORKSHOP_CACHE):
+    """工坊索引缓存的修改时间(纳秒), 还没拉过是 None。角色代码页打开工坊也会更新缓存, 自动打本回到页面时比这个决定要不要重读目录。"""
+    try:
+        return Path(path).stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def workshop_details(team, name, author, version, codes=None, description=None):
+    """工坊索引(默认读缓存)里同一份代码(队伍 + 包名 + 作者 + 版本, 跟合并本地和工坊时一样比)的配置; 找不到或那份没配置 None。
+    给了说明(本地 team.json 的): 同作者同版本号有好几个包时先挑说明第一行一样的(进入光明的绯洛穗 2链洛 / 0链洛)。"""
+    version = str(version or '').strip()
+    if not version:
+        return None
+    try:
+        key = (get_team_key(normalize_team(team)), name_key(name), name_key(author), version)
+    except ValueError:
+        return None
+    codes = load_cached_workshop_codes() if codes is None else codes
+    found = [entry for entry in workshop_entries(codes, overrides={})
+             if entry.details is not None and entry.identity() == key]
+    if description is not None:
+        title = name_key(description_title(description, name))
+        found.sort(key=lambda entry: name_key(entry.title) != title)  # 标题一样的排前面, 其余照原来的顺序
+    return found[0].details if found else None
+
+
+def manifest_details(team, manifest, codes=None):
+    """本地 team.json 的配置; 没存的(新版导出窗口出来之前导入、导出的)借工坊里同一份代码的。都没有 None。"""
+    from src.char.TeamDetails import read_details
+    if not isinstance(manifest, dict):
+        return None
+    details = read_details(manifest, list(normalize_team(team)))
+    if details is not None:
+        return details
+    return workshop_details(team, manifest.get('name'), manifest.get('author'), manifest.get('version'), codes,
+                            description=manifest.get('description') or '')
 

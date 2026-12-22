@@ -22,6 +22,7 @@ DATA = REPO / "data"
 
 OVERLAY_FILES = [
     "src/char/CustomCharLoader.py",
+    "src/char/builtin_code_history.json",
     "src/char/Workshop.py",
     "src/char/TeamDetails.py",
     "src/char/TeamVariants.py",

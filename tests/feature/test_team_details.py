@@ -126,6 +126,13 @@ class ComposeTest(unittest.TestCase):
         self.assertIn('第二行 &amp; 第三', html)
         self.assertNotIn('<b>x</b>', html)
 
+    def test_card_notes_limit(self):
+        details = clean_details(raw_details(notes='标题\n' + '长' * 400), TEAM)
+        html = card_html(details, zh, notes_limit=300)
+        self.assertIn('长' * 300 + '…', html)
+        self.assertNotIn('长' * 301, html)
+        self.assertIn('长' * 400, card_html(details, zh))  # 不限就全显示
+
     def test_composed_text_still_reads_for_old_parsers(self):
         """拼出来的说明, 老的说明解析(旧客户端、自动打本没 details 时)也能认出号位和样本。"""
         text = compose_description(clean_details(raw_details(), TEAM), zh)
@@ -248,6 +255,65 @@ class CatalogTest(unittest.TestCase):
         entry = self.entry({'scenes': []}, description='样本：61丹瑾\n位置：一号位丹瑾\n矩阵')
         self.assertEqual(entry.modes, frozenset({'matrix'}))
         self.assertEqual(entry.positions[:1], ('Danjin',))
+        self.assertIsNone(entry.details)
+
+    # ---- 以下 5 个移植自 coco-ww v2.0.9 tests/test_team_details.py 的 CatalogTest ----
+
+    def test_entry_keeps_details_for_the_card(self):
+        self.assertEqual(self.entry(raw_details()).details, clean_details(raw_details(), TEAM))
+
+    @staticmethod
+    def workshop_code(details=None, name='Danjin_Rover_Shorekeeper', author='楽山', version='1.0.0'):
+        code = {'members': [loader.get_english_char_name(name_) for name_ in TEAM], 'name': name, 'author': author,
+                'version': version, 'description': '丹瑾暗主守岸人轴', 'filename': f'{name}_{author}_{version}.zip'}
+        if details is not None:
+            code['details'] = details
+        return code
+
+    def test_local_team_borrows_details_from_the_same_workshop_code(self):
+        codes = [self.workshop_code(raw_details())]
+        manifest = {'name': 'Danjin, Rover, Shorekeeper', 'author': '楽山', 'version': '1.0.0', 'description': '旧说明'}
+        self.assertEqual(axis_catalog.manifest_details(TEAM, manifest, codes), clean_details(raw_details(), TEAM))
+        for changed in ({'version': '1.0.1'}, {'author': '别人'}, {'name': '另一条轴'}):
+            with self.subTest(changed=changed):
+                self.assertIsNone(axis_catalog.manifest_details(TEAM, {**manifest, **changed}, codes))
+        self.assertIsNone(axis_catalog.manifest_details(TEAM, manifest, [self.workshop_code()]))
+        own = raw_details(scenes=['general'])
+        self.assertEqual(axis_catalog.manifest_details(TEAM, {**manifest, 'details': own}, codes)['scenes'],
+                         ['general'])
+
+    def test_merge_keeps_details_from_either_side(self):
+        workshop = axis_catalog.workshop_entries([self.workshop_code(raw_details())], overrides={})
+        local = [axis_catalog._entry_from_text(TEAM, axis_catalog.SOURCE_LOCAL, 'Danjin_Rover_Shorekeeper', '楽山',
+                                               '1.0.0', '旧说明', local_folder='x', is_live=True)]
+        [merged] = axis_catalog.merge_local_into_workshop(workshop, local)
+        self.assertEqual(merged.local_folder, 'x')
+        self.assertIsNotNone(merged.details)
+        old_index = axis_catalog.workshop_entries([self.workshop_code()], overrides={})
+        local_with = [axis_catalog._entry_from_text(TEAM, axis_catalog.SOURCE_LOCAL, 'Danjin_Rover_Shorekeeper', '楽山',
+                                                    '1.0.0', '旧说明', details=raw_details(), local_folder='x')]
+        [merged] = axis_catalog.merge_local_into_workshop(old_index, local_with)
+        self.assertIsNotNone(merged.details)
+
+    def test_cache_stamp_follows_the_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'workshop_codes.json'
+            self.assertIsNone(axis_catalog.workshop_cache_stamp(path))
+            axis_catalog.save_workshop_codes([self.workshop_code(raw_details())], path)
+            self.assertIsNotNone(axis_catalog.workshop_cache_stamp(path))
+            [code] = axis_catalog.load_cached_workshop_codes(path)
+            self.assertEqual(code['details']['notes'], raw_details()['notes'])
+
+    def test_same_version_packages_lend_the_details_with_the_same_title(self):
+        two = {**self.workshop_code(raw_details(scenes=['tower'])), 'description': '稳定轮椅轴，2链\n样本', 'filename': 'a.zip'}
+        zero = {**self.workshop_code(raw_details(scenes=['matrix'])), 'description': '稳定轮椅轴，0链\n样本',
+                'filename': 'b.zip'}
+        manifest = {'name': 'Danjin_Rover_Shorekeeper', 'author': '楽山', 'version': '1.0.0'}
+        for description, scenes in (('稳定轮椅轴，0链\n本地的说明', ['matrix']), ('稳定轮椅轴，2链', ['tower']),
+                                    ('别的说明', ['tower']), ('', ['tower'])):
+            with self.subTest(description=description):
+                details = axis_catalog.manifest_details(TEAM, {**manifest, 'description': description}, [two, zero])
+                self.assertEqual(details['scenes'], scenes)
 
 
 class ExportDialogTest(unittest.TestCase):
