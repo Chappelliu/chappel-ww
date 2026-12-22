@@ -672,10 +672,12 @@ def fetch_and_cache_workshop_teams():
     """拉工坊索引(要联网, 放后台线程), 顺手存进自动打本用的那份缓存: 自动打本、队伍说明读的都是缓存, 这样两边不会一新一旧。"""
     from src.endgame.axis_catalog import save_workshop_codes
     codes = fetch_all_workshop_teams()
-    try:
-        save_workshop_codes(codes)
-    except OSError as e:  # 存不上不影响打开工坊
-        logger.warning(f"save workshop index cache failed: {e}")
+    # coco-merge 修正（上游 v2.0.9 未含）：拉取失败返回空列表时，不覆盖已有的好缓存
+    if codes:
+        try:
+            save_workshop_codes(codes)
+        except OSError as e:  # 存不上不影响打开工坊
+            logger.warning(f"save workshop index cache failed: {e}")
     return codes
 
 

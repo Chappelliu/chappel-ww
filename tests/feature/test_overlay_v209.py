@@ -3,7 +3,9 @@
 在仓库根用 tools/run_feature_tests.py 跑。
 """
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from src.combat import MacroKit as kit_module
@@ -92,6 +94,34 @@ class ReleaseAttackTest(unittest.TestCase):
         kit.logger.warning.assert_called_once()
         self.assertFalse(kit.si_holding)
         self.assertFalse(kit.holding_attack)
+
+
+class WorkshopCacheTest(unittest.TestCase):
+    GOOD = [{'name': 'good'}]
+    NEW = [{'name': 'new'}]
+
+    @staticmethod
+    def fetch(result, cache):
+        from src.gui import CharacterCodeTab
+        real_save = axis_catalog.save_workshop_codes
+        with mock.patch.object(axis_catalog, 'save_workshop_codes',
+                               side_effect=lambda codes: real_save(codes, cache)), \
+                mock.patch.object(CharacterCodeTab, 'fetch_all_workshop_teams', return_value=result):
+            return CharacterCodeTab.fetch_and_cache_workshop_teams()
+
+    def test_empty_result_keeps_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'workshop_codes.json'
+            axis_catalog.save_workshop_codes(self.GOOD, cache)
+            self.assertEqual(self.fetch([], cache), [])
+            self.assertEqual(axis_catalog.load_cached_workshop_codes(cache), self.GOOD)
+
+    def test_non_empty_result_updates_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'workshop_codes.json'
+            axis_catalog.save_workshop_codes(self.GOOD, cache)
+            self.assertEqual(self.fetch(self.NEW, cache), self.NEW)
+            self.assertEqual(axis_catalog.load_cached_workshop_codes(cache), self.NEW)
 
 
 if __name__ == '__main__':
