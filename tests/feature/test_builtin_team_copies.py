@@ -180,6 +180,18 @@ class StaleCopyTest(TempTeamCase):
         for name in TEAM:
             self.assertIs(loader.load_team_char_class(CLASSES[name], TEAM, str(variant)), CLASSES[name])
 
+    def test_save_one_member_keeps_other_members_current_builtin(self):
+        new = custom_code('Suoming', 'saved')
+        loader.save_team_code_as_import(TEAM, {'Suoming': new})
+        self.assertEqual(loader.team_code_state(TEAM), IMPORT)
+        self.assertEqual(loader.drifted_team_members(TEAM), [])
+        for name in TEAM:
+            with self.subTest(name=name):
+                self.assertEqual(self.file(name), self.file(name, loader.TEAM_IMPORT_SUFFIX))
+        self.assertEqual(self.file('Hsin'), builtin_code('Hsin'))
+        self.assertEqual(self.file('Lily'), builtin_code('Lily'))
+        self.assertEqual(self.file('Suoming'), new)
+
 
 class HandEditedTest(TempTeamCase):
     """内置模式下莉莉的副本被手改过: 还是对不上, 跑改过的代码, 切换前拦着。"""
@@ -306,6 +318,18 @@ class CreatedTeamTest(TempTeamCase):
         self.write('Lily', custom_code('Lily', 'hand'))
         with history(old_builtin('Hsin')):
             self.assertEqual(self.marks(), [None, 'hand', 'builtin'])
+
+    def test_save_one_member_keeps_other_members_current_builtin(self):
+        new = custom_code('Suoming', 'saved')
+        loader.save_team_code_as_import(TEAM, {'Suoming': new})
+        self.assertEqual(loader.team_code_state(TEAM), IMPORT)
+        self.assertEqual(loader.drifted_team_members(TEAM), [])
+        for name in TEAM:
+            with self.subTest(name=name):
+                self.assertEqual(self.file(name), self.file(name, loader.TEAM_IMPORT_SUFFIX))
+        self.assertEqual(self.file('Hsin'), builtin_code('Hsin'))
+        self.assertEqual(self.file('Lily'), builtin_code('Lily'))
+        self.assertEqual(self.file('Suoming'), new)
 
 
 class UnchangedTest(TempTeamCase):
