@@ -557,8 +557,14 @@ def save_team_code_as_import(team, codes):
     """
     class_names = normalize_team(team)
     snapshot = team_import_snapshot(class_names, codes)
-    # coco-merge 修正（上游 v2.0.9 未含）：整份 snapshot 写回 .py，否则另外两人还会接着跑旧的 .py 副本
-    _write_team_code(class_names, snapshot, snapshot, TEAM_CODE_MODE_IMPORT)
+    # coco-merge 修正（上游 v2.0.9 未含）：只回写并加载本次保存的人，以及 .py 缺失或内容变了的
+    # （旧内置副本要换成现在的内置代码）；没变的人不重写也不加载，免得其中有人加载不了拦住保存
+    update = {}
+    for class_name, code in snapshot.items():
+        path = get_team_char_file(class_names, class_name)
+        if class_name in codes or not path.is_file() or path.read_text(encoding="utf-8") != code:
+            update[class_name] = code
+    _write_team_code(class_names, update, snapshot, TEAM_CODE_MODE_IMPORT)
 
 
 def keep_drifted_code_as_import(team):

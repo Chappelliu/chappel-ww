@@ -398,6 +398,42 @@ class UnchangedTest(TempTeamCase):
         self.assertNotIn(loader.TEAM_BUILTIN_COPIES_KEY, self.manifest())
 
 
+class SaveBrokenMemberTest(TempTeamCase):
+    """导入模式的队伍里有人加载不了(语法没问题, import 报错), 保存别人/修好的自己都不该被拦住。"""
+
+    def setUp(self):
+        super().setUp()
+        self.import_team()
+
+    def write_broken(self, name):
+        code = f"import _coco_merge_missing_module_{name.lower()}\n" + custom_code(name, 'broken')
+        for filename in (f'{name}.py', f'{name}{loader.TEAM_IMPORT_SUFFIX}'):
+            (self.folder / filename).write_text(code, encoding='utf-8', newline='')
+        loader.clear_team_char_cache()
+        return code
+
+    def test_save_other_member_when_lily_cannot_load(self):
+        broken = self.write_broken('Lily')
+        new = custom_code('Suoming', 'saved')
+        loader.save_team_code_as_import(TEAM, {'Suoming': new})
+        self.assertEqual(loader.team_code_state(TEAM), IMPORT)
+        self.assertEqual(self.file('Suoming'), new)
+        self.assertEqual(self.file('Suoming', loader.TEAM_IMPORT_SUFFIX), new)
+        self.assertEqual(self.file('Lily'), broken)
+        self.assertEqual(self.file('Lily', loader.TEAM_IMPORT_SUFFIX), broken)
+
+    def test_save_fixed_member_when_two_cannot_load(self):
+        broken = self.write_broken('Lily')
+        self.write_broken('Hsin')
+        fixed = custom_code('Hsin', 'fixed')
+        loader.save_team_code_as_import(TEAM, {'Hsin': fixed})
+        self.assertEqual(loader.team_code_state(TEAM), IMPORT)
+        self.assertEqual(self.file('Hsin'), fixed)
+        self.assertEqual(self.file('Hsin', loader.TEAM_IMPORT_SUFFIX), fixed)
+        self.assertEqual(self.file('Lily'), broken)
+        self.assertEqual(self.file('Lily', loader.TEAM_IMPORT_SUFFIX), broken)
+
+
 FRESH_PROCESS = r'''
 import json, os, sys
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
