@@ -10,6 +10,7 @@
   失败时用原样返回的替身。
 - 顶部加 coco_merge 状态横幅（_status_banner_text / _apply_status_banner /
   _acknowledge_banner），已确认的合并提示可以点「知道了」关掉。
+- 横幅下面加一行 coco-ww 版本检查（src/coco_version.py、CocoUpdateDialog）。
 - 其余内容与 coco 原文件一致；src.endgame.roster 的 try/except 保留
   （不带角色库，导出时命座手填）。
 """
@@ -17,6 +18,7 @@ import difflib
 import json
 import re
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +42,7 @@ from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.theme import theme
 
 from ok import Logger, og
+from src import coco_version
 from src.gui import coco_tr
 
 try:
@@ -108,6 +111,8 @@ STATE_DOT_SIZE = 14
 STATE_DOT_CORE_SIZE = 8
 STATE_DOT_HALO_ALPHA = 60
 TEAM_CODE_STATE_ROLE = Qt.UserRole + 1
+# 打开这一页时自动查 coco-ww 新版本的最短间隔（秒）；ok-ww 经常一开几天，不能只查一次
+COCO_CHECK_INTERVAL = 6 * 3600
 
 
 def _state_colors(state):
@@ -1126,6 +1131,29 @@ class TeamInfoDialog(TranslatedDialog):
         self.set_cancel_visible(False)
 
 
+class CocoUpdateDialog(TranslatedDialog):
+    """落后的每个 coco-ww 版本改了什么，以及合并进来的文件里哪些变了。"""
+
+    def __init__(self, update, parent=None):
+        super().__init__(parent)
+        set_dialog_width(self, 720)
+        self.set_dialog_title("coco-ww 更新内容")
+        summary = QLabel(update.text(), self.panel)
+        summary.setTextFormat(Qt.PlainText)
+        summary.setWordWrap(True)
+        self.body.addWidget(summary)
+        parts = [f"{release.version}（{release.date}）\n{release.notes}" for release in update.behind]
+        if update.changed_files:
+            parts.append("合并进来的文件里有改动的：\n" + "\n".join(update.changed_files))
+        self.notes_text = QTextEdit(self.panel)
+        self.notes_text.setPlainText("\n\n".join(parts))
+        self.notes_text.setReadOnly(True)
+        self.notes_text.setFixedHeight(360)
+        self.body.addWidget(self.notes_text)
+        self.ok_button.setText(coco_tr.tr("Close"))
+        self.set_cancel_visible(False)
+
+
 def self_named(name, class_names):
     """team.json 里作者自己起的名字; 只是三个英文名拼起来的(老版本自动填的)返回空。"""
     name = str(name or "").strip()
@@ -1475,6 +1503,26 @@ class CharacterCodeTab(CustomTab):
         banner_layout.addWidget(self.ack_button)
         self.banner.hide()
 
+        self.coco_update = None
+        self.coco_checking = False
+        self.coco_checked_at = None
+        self.coco_row = QWidget(self.view)
+        coco_layout = QHBoxLayout(self.coco_row)
+        coco_layout.setContentsMargins(0, 0, 0, 0)
+        self.coco_version_label = QLabel(f"coco-ww：已合并 {coco_version.SYNCED_VERSION}")
+        # 报错里常有 <urlopen error ...>，按富文本显示会整段消失
+        self.coco_version_label.setTextFormat(Qt.PlainText)
+        self.coco_version_label.setWordWrap(True)
+        self.coco_notes_button = Button("更新内容", icon="info")
+        self.coco_notes_button.clicked.connect(self._show_coco_update)
+        self.coco_notes_button.hide()
+        self.coco_check_button = Button("检查更新", icon="refresh")
+        self.coco_check_button.setToolTip("查 coco-ww 有没有比已合并的更新的版本；只检查，不会自动更新")
+        self.coco_check_button.clicked.connect(self._check_coco_version)
+        coco_layout.addWidget(self.coco_version_label, 1)
+        coco_layout.addWidget(self.coco_notes_button)
+        coco_layout.addWidget(self.coco_check_button)
+
         splitter = QSplitter(Qt.Horizontal, self.view)
         splitter.setChildrenCollapsible(False)
         left = QWidget(splitter)
@@ -1602,6 +1650,7 @@ class CharacterCodeTab(CustomTab):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         self.add_widget(self.banner, stretch=0)
+        self.add_widget(self.coco_row, stretch=0)
         self.add_widget(splitter, stretch=1)
         self._set_editor_enabled(False)
         self._refresh_team_list()
@@ -1673,6 +1722,37 @@ class CharacterCodeTab(CustomTab):
         except Exception:
             pass
         self.banner.hide()
+
+    def _auto_check_coco_version(self):
+        if self.coco_checked_at is None or time.monotonic() - self.coco_checked_at > COCO_CHECK_INTERVAL:
+            self._check_coco_version()
+
+    def _check_coco_version(self):
+        if self.coco_checking:
+            return
+        self.coco_checking = True
+        self.coco_check_button.setEnabled(False)
+        self.coco_check_button.setText("检查中…")
+        self._run_in_background(coco_version.check_update, self._on_coco_version_checked)
+
+    def _on_coco_version_checked(self, update, error):
+        self.coco_checking = False
+        self.coco_check_button.setEnabled(True)
+        self.coco_check_button.setText("检查更新")
+        if error is not None:
+            logger.warning(f"coco-ww version check failed: {error}")
+            self.coco_version_label.setText(
+                f"coco-ww：已合并 {coco_version.SYNCED_VERSION}，检查更新失败：{error}")
+            return
+        # 只有查成功才计时，失败了下次打开这一页会再查
+        self.coco_checked_at = time.monotonic()
+        self.coco_update = update
+        self.coco_version_label.setText(update.text())
+        self.coco_notes_button.setVisible(bool(update.behind))
+
+    def _show_coco_update(self):
+        if self.coco_update is not None:
+            run_dialog(CocoUpdateDialog(self.coco_update, self.window()))
 
     @property
     def name(self):
@@ -2660,3 +2740,4 @@ class CharacterCodeTab(CustomTab):
         if not self.show_char_feature_image:
             self.show_char_feature_image = True
         self._update_char_image()
+        self._auto_check_coco_version()

@@ -196,6 +196,7 @@ class SafeTabTest(unittest.TestCase):
 
         app()
         tab = safe_mod.SafeCharacterCodeTab()
+        tab.inner._auto_check_coco_version = lambda: None  # 测试不联网
         tab.resize(1280, 800)
         tab.show()
         app().processEvents()

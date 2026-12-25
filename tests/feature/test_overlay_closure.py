@@ -46,6 +46,7 @@ NON_GUI_OVERLAY_MODULES = [
     "src.combat.AxisWatch",
     "src.combat.FKeyStart",
     "src.net_ssl",
+    "src.coco_version",
     "src.endgame",
     "src.endgame.characters",
     "src.endgame.axis_catalog",
